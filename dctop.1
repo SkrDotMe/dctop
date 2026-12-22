@@ -39,8 +39,10 @@ Show the process tree.
 100 % is the whole machine, not one core.
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
-.BR aurora ", " ember ", " lagoon ", " paper ", " neon ", " forest ,
-.BR fjord ", " harvest ", " candy ", " phosphor ", " contrast " or " snow .
+.BR default ", " midnight ", " nord ", " gruvbox ", " dracula ", " solarized ,
+.BR ember ", " paper ", " snow ", " green ", " amber ", " contrast ,
+.BR colorblind ", " mono ", " terminal ", " aurora ", " forest ", " candy ,
+.BR lagoon ", " neon ", " fjord " or " harvest .
 .TP
 .BR \-1 ", " \-\-once
 Print a table and exit.
@@ -73,6 +75,16 @@ for details,
 for memory and
 .B k
 to send a signal.
+.SH FILES
+.TP
+.I ~/.config/dctop/config
+The theme, written when a theme is chosen with
+.BR t .
+.TP
+.I ~/.config/dc/config
+Optional settings shared by the dc programs:
+.BR theme ", " background " (theme or terminal), " color " (none, 16, 256 or true), mouse and " ascii .
+The program's own settings go before them.
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR

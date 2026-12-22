@@ -37,6 +37,9 @@
 #include <unistd.h>
 #include <wchar.h>
 
+#define DCKIT_IMPLEMENTATION
+#include "dckit.h"
+
 #define VERSION      "1.0.0"
 #define MAX_SNAPS    900           /* samples that are remembered at most */
 #define MAX_HISTORY  (24u << 20)   /* bytes of samples kept at most */
@@ -124,7 +127,7 @@ static const char *const sort_names[NSORTS] = {
 	"cpu", "mem", "pid", "time", "user", "name"
 };
 enum { L_BOTH, L_LIST, L_MAP, NLAYOUTS };
-enum { M_NONE, M_FILTER, M_SIGNAL, M_NICE, M_HELP };
+enum { M_NONE, M_FILTER, M_SIGNAL, M_NICE, M_THEME, M_HELP };
 
 static int interval = 1000;
 static int lens_mem;       /* river, map and strips show memory */
@@ -133,7 +136,11 @@ static int grouped, tree, layout, details, whole; /* whole: % of machine */
 static int show_kernel = 1;
 /* With 16 colors, some terminals can show only eight of them. */
 static int backgrounds = 16, foregrounds = 16;
-static int theme_no, depth = -1, unicode = -1, mouse = 1;
+static int theme_no = -1, depth = -1, unicode = -1, mouse = -1;
+static int full_depth;     /* what the terminal can show */
+static int paint = 1;      /* 0 = keep the background of the terminal */
+static int theme_was;      /* before one is being chosen */
+static char own_config[PATH_MAX];
 static char filter[64];
 static const char *only_user;
 
@@ -179,109 +186,85 @@ static const struct { int no; const char *name, *what; } sigs[] = {
 };
 #define NSIGS ((int)(sizeof sigs / sizeof *sigs))
 
-static const struct theme {
+/* The colors come from dckit.h and are the same in all dc programs. */
+static struct theme {
 	const char *name;
+	int kind;                       /* DK_* */
 	uint32_t bg, panel, line, faint, dim, text, bright;
 	uint32_t accent, accent2;
 	uint32_t cool, good, warn, hot; /* load, from idle to full */
 	uint32_t ink;                   /* text on a colored tile */
 	uint32_t pal[SLOTS];
-} themes[] = {
-	{ "aurora", 0x0d1017, 0x171c27, 0x2a3142, 0x4b556b, 0x7d89a3, 0xc3cbdb,
-	  0xf4f7ff, 0x7dd3fc, 0xc4a1ff, 0x3b82c4, 0x34d3a0, 0xf5b83d, 0xff5d6c,
-	  0x0b0e14,
+} look;
+#define T (&look)
+
+/* dctop needs more colors for programs than the eight of a common theme, and
+ * these themes have a palette made for it. */
+static const struct palette {
+	const char *name;
+	uint32_t pal[SLOTS];
+} palettes[] = {
+	{ "aurora",
 	  { 0xe3677c, 0xff8b7a, 0xdf7333, 0xf29a2d, 0xbd8c03,
 	    0xc5b316, 0x8aa211, 0x7dc862, 0x1eb06b, 0x0eceaa,
 	    0x00aba7, 0x04c7df, 0x0ba3d3, 0x64b8ff, 0x6391f4,
 	    0xa5a7fe, 0xa57ce5, 0xda8ff0, 0xcf6cb9, 0xfb84b8 } },
-	{ "ember", 0x140d0d, 0x221716, 0x3b2926, 0x6b4f49, 0xa08279, 0xe0cbc2,
-	  0xfff6ef, 0xffa65c, 0xff7d9c, 0x8a5a3c, 0xdcbc33, 0xff9a3d, 0xff4b4b,
-	  0x140d0d,
+	{ "ember",
 	  { 0xfd95dc, 0xc55c97, 0xe876a7, 0xb14168, 0xff9dae,
 	    0xd05a67, 0xf17774, 0xb54435, 0xfea387, 0xcd632e,
 	    0xe9833d, 0xa35905, 0xfea844, 0xb47807, 0xd09604,
 	    0x896a01, 0xdcbc33, 0x968800, 0xa9a815, 0x6b7701 } },
-	{ "lagoon", 0x07131a, 0x0e2029, 0x1b3642, 0x3f6070, 0x7197a6, 0xbcd6de,
-	  0xf0fcff, 0x4aded0, 0x909df2, 0x2b75b7, 0x40bd96, 0xe8c86a, 0xff7a6b,
-	  0x061016,
+	{ "lagoon",
 	  { 0x86db99, 0x33a06d, 0x40bd96, 0x058470, 0x4aded0,
 	    0x049d9d, 0x0fbac7, 0x068092, 0x54d6fe, 0x0b95c6,
 	    0x50aeeb, 0x2b75b7, 0xa0c6fe, 0x6785d5, 0x909df2,
 	    0x6b65b7, 0xc7b8fe, 0x9975c7, 0xbf8ddd, 0x92579d } },
-	{ "paper", 0xf7f4ec, 0xeae5d8, 0xd3ccba, 0xa39b88, 0x736c5e, 0x3a362f,
-	  0x14120f, 0x0b6fa8, 0x9445ad, 0x6fa3c8, 0x2f9e6e, 0xd08a10, 0xd23c3c,
-	  0x14120f,
+	{ "paper",
 	  { 0xe77687, 0xc65b4c, 0xe3814a, 0xb46d06, 0xc79512,
 	    0x8f8207, 0x94ab39, 0x53933a, 0x44b879, 0x01967b,
 	    0x02b5b2, 0x0b90a2, 0x04aee0, 0x2386ce, 0x719cf5,
 	    0x7473d1, 0xac89e8, 0xa262b6, 0xd47abf, 0xbe5886 } },
-	{ "neon", 0x14091f, 0x1f132c, 0x362648, 0x604f74, 0x9787aa,
-	  0xd6cce2, 0xfaf7ff, 0x10e7e7, 0xff5dc4,
-	  0x845cf7, 0x14dfe0, 0xff71d6, 0xfe4f6d,
-	  0x14091f,
+	{ "neon",
 	  { 0x04deae, 0x01b09d, 0x0cd9d6, 0x00acba, 0x01d3f8,
 	    0x0da7d6, 0x75c8fe, 0x2e9cfe, 0x9bbeff, 0x798dfe,
 	    0xb6b4fe, 0xa679ff, 0xd5a6fe, 0xce64e8, 0xff8ef3,
 	    0xea56bb, 0xff99c3, 0xfb4f86, 0xfe9fa3, 0xff5547 } },
-	{ "forest", 0x08120a, 0x111d13, 0x243427, 0x4c5d4f, 0x849487,
-	  0xcad4cc, 0xf5faf6, 0xa4d76a, 0xe4b750,
-	  0x258b86, 0x68c36d, 0xe7bf4a, 0xe76444,
-	  0x08120a,
+	{ "forest",
 	  { 0xffa383, 0xbf6e40, 0xda8d52, 0xf3ad66, 0xb17a21,
 	    0xc69a3e, 0xdbbb5c, 0x98871c, 0xa9a745, 0xb9c86a,
 	    0x76923b, 0x83b262, 0x90d189, 0x499a5f, 0x55b886,
 	    0x65d6ae, 0x0c9c83, 0x20b9ab, 0x45d6d3, 0x0a98a0 } },
-	{ "fjord", 0x1d2734, 0x263140, 0x344457, 0x5a6a80, 0x94a3b7,
-	  0xcfd8e5, 0xf1f5fb, 0x7fcbde, 0xcf9ed1,
-	  0x6690bb, 0x8ec899, 0xecc980, 0xdd7577,
-	  0x0c1723,
+	{ "fjord",
 	  { 0xe19ba3, 0xfab3a7, 0xdea182, 0xeebd8c, 0xcbad71,
 	    0xd2ca89, 0xaab97c, 0xadd59f, 0x84c29b, 0x8adac3,
 	    0x6bc3bf, 0x82d7e6, 0x74bcdc, 0x99cdfc, 0x96b1e8,
 	    0xbec1fe, 0xb9a5e0, 0xdfb6ec, 0xd49dc6, 0xf4b1cb } },
-	{ "harvest", 0x201910, 0x2a2318, 0x413628, 0x6a5e4f, 0xa19788,
-	  0xdad3ca, 0xf4f1ed, 0xf7b83d, 0xeb8656,
-	  0x4697a0, 0xa6be4e, 0xf5ae39, 0xf14f43,
-	  0x150e06,
+	{ "harvest",
 	  { 0xdb7771, 0xf79873, 0xd08441, 0xe2a84f, 0xb3962a,
 	    0xb9bb55, 0x83a64c, 0x81c980, 0x41b07f, 0x40ceb4,
 	    0x09aeae, 0x2fc9e2, 0x26a6d5, 0x6cbbff, 0x6f97e5,
 	    0xa5abff, 0xa187dc, 0xd19cec, 0xc47abc, 0xef92c2 } },
-	{ "candy", 0x1b131c, 0x261d28, 0x3d303f, 0x685b6c, 0xa699a9,
-	  0xdfd8e1, 0xfaf7fb, 0xffafd4, 0x84d7fe,
-	  0x86acea, 0x7deabd, 0xf7dd7d, 0xfe7b94,
-	  0x1b131c,
+	{ "candy",
 	  { 0xfec2c8, 0xfea292, 0xfec6aa, 0xf0ae6a, 0xf8ce78,
 	    0xccc064, 0xcae088, 0x99cf86, 0x93ebb5, 0x61d6b8,
 	    0x6aece8, 0x50d2e6, 0x9bdffe, 0x82c5ff, 0xbfd5ff,
 	    0xb3b6ff, 0xdbcafe, 0xdda6ee, 0xfebced, 0xf89ec3 } },
-	{ "phosphor", 0x000d01, 0x021a04, 0x0e3111, 0x3b603d, 0x769676,
-	  0xbdd1bd, 0xeff8ef, 0x75fa69, 0xdfe044,
-	  0x1e7729, 0x45c244, 0xbaed3f, 0xf9c718,
-	  0x000d01,
+	{ "green",
 	  { 0xfbdf0a, 0x8d8303, 0xb8b40b, 0x989d01, 0xbfd10a,
 	    0xcfef46, 0x6e8e03, 0x8ac319, 0x68ab00, 0x88df57,
 	    0x95fc7e, 0x0f9b23, 0x3fcd63, 0x01b25b, 0x2ae78e,
 	    0x67ffb8, 0x0a976c, 0x0fcb9c, 0x0dae8c, 0x0ee3c0 } },
-	{ "contrast", 0x000000, 0x1c1c1c, 0x424242, 0x808080, 0xb9b9b9,
-	  0xf0f0f0, 0xffffff, 0x14fdfd, 0xf7ea3c,
-	  0x2da6fa, 0x45f45c, 0xffdc4f, 0xff5352,
-	  0x000000,
+	{ "contrast",
 	  { 0xfeb3bb, 0xfe6652, 0xffb894, 0xdd8809, 0xffbf03,
 	    0xb1a103, 0xbbdc0a, 0x4dbb01, 0x0ff091, 0x09b898,
 	    0x03e8e3, 0x09b2c7, 0x7ed8ff, 0x29a5fe, 0xb1cbfe,
 	    0x908ffe, 0xd3bdfe, 0xd567f5, 0xfeaaea, 0xff53a8 } },
-	{ "snow", 0xf0f6fc, 0xe3e9ef, 0xc7cfd7, 0x9299a1, 0x5e646a,
-	  0x333639, 0x111213, 0x0961bb, 0x8a3db8,
-	  0x60a7d6, 0x179765, 0xca8a10, 0xd42f34,
-	  0x111213,
+	{ "snow",
 	  { 0xd26d8a, 0xf28787, 0xd47453, 0xe89452, 0xc0851f,
 	    0xc7a83a, 0x969929, 0x91bb5e, 0x56a761, 0x47c496,
 	    0x0ca999, 0x11c2cb, 0x0aa2c3, 0x4bb6f2, 0x5894e0,
 	    0x90a4fd, 0x9382db, 0xc393e9, 0xbc74bb, 0xe488be } },
 };
-#define NTHEMES ((int)(sizeof themes / sizeof *themes))
-#define T (&themes[theme_no])
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -1028,7 +1011,12 @@ static int to_16(uint32_t c, int n)
 static void emit_color(uint32_t c, int bg)
 {
 	int i;
-	if (depth == 24) {
+	if (depth && bg && c == T->bg && !paint) {
+		emitf("\033[49m");
+	} else if (depth && !bg && T->kind == DK_TERMINAL &&
+	           (c == T->text || c == T->bright)) {
+		emitf("\033[39m"); /* readable on a light terminal, too */
+	} else if (depth == 24) {
 		emitf("\033[%d;2;%d;%d;%dm", bg ? 48 : 38, (int)(c >> 16 & 255),
 		      (int)(c >> 8 & 255), (int)(c & 255));
 	} else if (depth == 8) {
@@ -1293,6 +1281,54 @@ static uint32_t app_color(struct app *a)
 		a->slot = best;
 	}
 	return depth == 4 ? ansi[vivid[a->slot]] : T->pal[a->slot];
+}
+
+/* Take a theme into use. */
+static void use_theme(int i)
+{
+	static int keep = -1; /* what the user wants for the background */
+	const struct dk_theme *t;
+	const uint32_t *c;
+	const char *own;
+
+	if (keep < 0)
+		keep = paint;
+	i = i < 0 || i >= dk_theme_count() ? 0 : i;
+	t = dk_theme_get(i);
+	theme_no = i;
+	look.name = t->name;
+	look.kind = t->kind;
+	own = t->kind == DK_DEFAULT ? "aurora" : t->name;
+	if (t->kind == DK_DEFAULT)
+		t = dk_theme_get(dk_theme_find(own));
+	c = t->c;
+	look.bg = c[DK_BG];
+	look.panel = c[DK_PANEL];
+	look.line = c[DK_LINE];
+	look.faint = c[DK_FAINT];
+	look.dim = c[DK_DIM];
+	look.text = c[DK_TEXT];
+	look.bright = c[DK_BRIGHT];
+	look.accent = c[DK_ACCENT];
+	look.accent2 = c[DK_ACCENT2];
+	look.cool = c[DK_COOL];
+	look.good = c[DK_GOOD];
+	look.warn = c[DK_WARN];
+	look.hot = c[DK_BAD];
+	look.ink = t->kind == DK_LIGHT ? 0x111213 : mix(c[DK_BG], 0, .3);
+	/* The eight colors of the theme, then the same lighter and darker. */
+	for (int k = 0; k < SLOTS; k++)
+		look.pal[k] = mix(c[DK_S1 + k % 8], k < 16 ? c[DK_BRIGHT] : c[DK_BG],
+		                 k < 8 ? 0 : k < 16 ? .4 : .3);
+	for (size_t k = 0; k < sizeof palettes / sizeof *palettes; k++)
+		if (!strcmp(palettes[k].name, own))
+			memcpy(look.pal, palettes[k].pal, sizeof look.pal);
+	paint = keep && t->kind != DK_TERMINAL;
+	if (depth != (t->kind == DK_TERMINAL && full_depth ? 4 : full_depth)) {
+		depth = t->kind == DK_TERMINAL && full_depth ? 4 : full_depth;
+		for (int k = 0; k < napps; k++)
+			apps[k]->slot = -1; /* there are fewer colors, or more */
+	}
 }
 
 static uint32_t heat(double f)
@@ -2609,6 +2645,14 @@ static void draw_footer(void)
 		     sigs[signal_no].what);
 		return;
 	}
+	if (mode == M_THEME) {
+		x = put(y, x, C, T->accent, KEEP, BOLD, "Theme ");
+		x = put(y, x, C, T->bright, KEEP, BOLD, T->name);
+		putf(y, x + 1, C, bar_text(), KEEP, 0,
+		     "%d/%d   ↑↓ next  Enter keep  Esc cancel", theme_no + 1,
+		     dk_theme_count());
+		return;
+	}
 	if (*notice) {
 		put(y, x, C, T->warn, KEEP, BOLD, notice);
 		return;
@@ -2627,7 +2671,8 @@ static void draw_footer(void)
 	x = hint(x, "k", "signal");
 	x = hint(x, "v", lens_mem ? "processor" : "memory");
 	x = hint(x, "g", grouped ? "processes" : "programs");
-	x = hint(x, "t", tree ? "list" : "tree");
+	x = hint(x, "f", tree ? "list" : "tree");
+	x = hint(x, "t", "theme");
 	x = hint(x, "Tab", "layout");
 	x = hint(x, "?", "help");
 	hint(x, "q", "quit");
@@ -2644,7 +2689,7 @@ static void draw_help(void)
 		{ "Enter", "details of the process" },
 		{ "Esc", "step back, in the end to live" },
 		{ "v", "processor or memory" },
-		{ "g  t", "one row per program, process tree" },
+		{ "g  f", "one row per program, process tree" },
 		{ "Tab", "list and map, only list, only map" },
 		{ "/", "filter by name, command, user or pid" },
 		{ "P M T N U I", "sort by CPU, memory, time, pid, user, name" },
@@ -2654,7 +2699,7 @@ static void draw_help(void)
 		{ "w", "100 % is one core, or the whole machine" },
 		{ "K", "show or hide kernel threads" },
 		{ "+ -", "sample more or less often" },
-		{ "c  C", "next and previous color theme" },
+		{ "t", "choose a color theme" },
 		{ "q", "quit" },
 		{ "", "" },
 		{ "Mouse", "click the river, a tile, a row or a heading" },
@@ -2898,7 +2943,7 @@ static int inside(const struct rect *r, int x, int y)
 
 static void on_mouse(int b, int x, int y, int press)
 {
-	if (!press || mode == M_SIGNAL || mode == M_NICE)
+	if (!press || mode == M_SIGNAL || mode == M_NICE || mode == M_THEME)
 		return;
 	if (mode == M_HELP) {
 		mode = M_NONE;
@@ -3004,6 +3049,21 @@ static void on_key(int k)
 			edit(input, 4, k, "-0123456789");
 		}
 		return;
+	case M_THEME:
+		if (k == K_DOWN || k == K_RIGHT || k == 'j' || k == 't') {
+			use_theme((theme_no + 1) % dk_theme_count());
+		} else if (k == K_UP || k == K_LEFT || k == 'k' || k == 'T') {
+			use_theme((theme_no + dk_theme_count() - 1) % dk_theme_count());
+		} else if (k == '\r' || k == '\n') {
+			char how[80];
+			dk_save_theme(own_config, T->name, how, sizeof how);
+			say("Theme %s, %s", T->name, how);
+			mode = M_NONE;
+		} else if (k == K_ESC || k == 'q') {
+			use_theme(theme_was);
+			mode = M_NONE;
+		}
+		return;
 	case M_SIGNAL:
 		if (k == K_LEFT || k == K_RIGHT || k == '\t')
 			signal_no = (signal_no + (k == K_LEFT ? NSIGS - 1 : 1)) % NSIGS;
@@ -3062,7 +3122,7 @@ static void on_key(int k)
 		if (!grouped)
 			sel_pid = 0;
 		break;
-	case 't':
+	case 'f':
 		tree = !tree;
 		if (tree)
 			grouped = 0;
@@ -3098,9 +3158,13 @@ static void on_key(int k)
 		say(whole ? "100 %% is the whole machine" : "100 %% is one core");
 		break;
 	case 'K': show_kernel = !show_kernel; break;
-	case 'c': case 'C':
-		theme_no = (theme_no + (k == 'c' ? 1 : NTHEMES - 1)) % NTHEMES;
-		say("Theme %s", T->name);
+	case 't':
+		if (!depth) {
+			say("Colors are off");
+			break;
+		}
+		theme_was = theme_no;
+		mode = M_THEME;
 		break;
 	case '+': case '-': {
 		static const int steps[] = { 250, 500, 1000, 2000, 3000, 5000, 10000 };
@@ -3145,8 +3209,9 @@ static int parse_key(const char *b, int n, int *key)
 	case 'D': *key = strchr(b + 2, ';') && i > 3 ? '[' : K_LEFT; break;
 	case 'H': *key = K_HOME; break;
 	case 'F': *key = K_END; break;
+	case 'P': *key = '?'; break; /* F1 */
 	case '~':
-		*key = num == 5 ? K_PGUP : num == 6 ? K_PGDN : num == 1 || num == 7 ?
+		*key = num == 11 ? '?' : num == 5 ? K_PGUP : num == 6 ? K_PGDN : num == 1 || num == 7 ?
 		       K_HOME : num == 4 || num == 8 ? K_END : K_IGNORE;
 		break;
 	case 'M': case 'm':
@@ -3358,8 +3423,10 @@ static void usage(FILE *f)
 "  -g, --group           one row per program\n"
 "  -T, --tree            process tree\n"
 "  -w, --whole           100 % is the whole machine, not one core\n"
-"  -t, --theme NAME      aurora, ember, lagoon, neon, forest, fjord, harvest,\n"
-"                        candy, phosphor, contrast, or the light paper, snow\n"
+"  -t, --theme NAME      default, midnight, nord, gruvbox, dracula, solarized,\n"
+"                        ember, green, amber, contrast, colorblind, mono,\n"
+"                        terminal, aurora, forest, candy, lagoon, neon, fjord,\n"
+"                        harvest, or the light paper, snow\n"
 "  -1, --once            print a table and exit; default without a terminal\n"
 "  -n, --lines N         rows in that table (default 20)\n"
 "      --colors N        0, 16, 256 or 24bit; normally detected\n"
@@ -3368,7 +3435,9 @@ static void usage(FILE *f)
 "      --no-mouse        leave the mouse to the terminal\n"
 "  -h, --help            show this help\n"
 "  -V, --version         show the version\n\n"
-"Press ? in the program for the keys. NO_COLOR is honored.\n", f);
+"Press ? in the program for the keys. NO_COLOR is honored.\n"
+"The theme is kept in ~/.config/dctop/config, or in ~/.config/dc/config that\n"
+"all dc programs share, if you have made that file.\n", f);
 }
 
 static void bad(const char *what, const char *value)
@@ -3458,7 +3527,12 @@ int main(int argc, char **argv)
 		{ "version", 0, 0, 'V' }, { 0, 0, 0, 0 }
 	};
 	int once = 0, limit = 20, o, sorted = 0;
+	struct dk_config shared;
+	int colors_given = 0;
+	char name[64];
 
+	dk_load(&shared); /* first, because -t may name a theme of the user */
+	dk_own_path(own_config, sizeof own_config, "dctop");
 	while ((o = getopt_long(argc, argv, "d:s:f:u:mgTwt:1n:hV", options,
 	                        NULL)) != -1) {
 		int i;
@@ -3481,11 +3555,9 @@ int main(int argc, char **argv)
 		case 'T': tree = 1; break;
 		case 'w': whole = 1; break;
 		case 't':
-			for (i = 0; i < NTHEMES && strcmp(optarg, themes[i].name); i++)
-				;
-			if (i == NTHEMES)
+			theme_no = dk_theme_find(optarg);
+			if (theme_no < 0)
 				bad("unknown theme", optarg);
-			theme_no = i;
 			break;
 		case '1': once = 1; break;
 		case 'n':
@@ -3497,6 +3569,7 @@ int main(int argc, char **argv)
 			        !strcmp(optarg, "24bit") ? 24 : -1;
 			if (depth < 0)
 				bad("unknown number of colors", optarg);
+			colors_given = 1;
 			break;
 		case O_ASCII: unicode = 0; break;
 		case O_UNICODE: unicode = 1; break;
@@ -3510,7 +3583,16 @@ int main(int argc, char **argv)
 		bad("unexpected argument", argv[optind]);
 	if (lens_mem && !sorted)
 		sort_by = S_MEM;
+	if (theme_no < 0 && dk_get(own_config, "theme", name, sizeof name))
+		theme_no = dk_theme_find(name);
+	if (theme_no < 0)
+		theme_no = shared.theme;
+	paint = shared.background != 0;
+	if (mouse < 0)
+		mouse = shared.mouse != 0;
 	setlocale(LC_CTYPE, "");
+	if (unicode < 0 && shared.ascii == 1)
+		unicode = 0;
 	if (unicode < 0) {
 		const char *term = getenv("TERM");
 		unicode = !strcasecmp(nl_langinfo(CODESET), "UTF-8") &&
@@ -3520,6 +3602,10 @@ int main(int argc, char **argv)
 		backgrounds = 8;
 	if (depth < 0)
 		depth = once || !isatty(STDOUT_FILENO) ? 0 : detect_depth();
+	if (depth && !colors_given && shared.color >= 0)
+		depth = shared.color;
+	full_depth = depth;
+	use_theme(theme_no);
 	hz = sysconf(_SC_CLK_TCK);
 	if (hz <= 0)
 		hz = 100;

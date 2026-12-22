@@ -45,10 +45,13 @@
 #define MAX_COLS     600
 #define MAX_CMD      512           /* bytes of a command line that are kept */
 #define MAX_BANDS    15            /* programs with a band of their own */
-#define MAX_TILES    64
+#define MAX_TILES    8             /* on the map, "others" included */
 #define MAX_SPARK    30
 #define GHOSTS       4             /* samples an exited process stays listed */
-#define SMOOTH       5             /* samples averaged for the map */
+#define SMOOTH       10            /* samples averaged for the map */
+#define MAP_HOLD     5000          /* ms the tiles stay put at least */
+#define MAP_DRIFT    .15           /* share that must move before they do */
+#define MAP_NEW      .10           /* share that earns a new program a tile */
 #define SLOTS        20            /* colors in a palette */
 #define NOTICE_TIME  4000
 #define KTHREAD      0x00200000u   /* PF_KTHREAD */
@@ -109,7 +112,7 @@ struct row { /* one line of the list */
 	int last;
 };
 
-struct tile { int x, y, w, h; struct app *app; };
+struct tile { int x, y, w, h; struct app *app; double share; };
 struct rect { int x, y, w, h; };
 struct target { int pid; unsigned long long start; };
 
@@ -145,6 +148,8 @@ static long pin = -1;      /* the sample shown, -1 = the newest */
 static int sel_pid;        /* selected process, 0 = none */
 static unsigned long long sel_start;
 static struct app *sel_app;
+static struct tile tiles[MAX_TILES]; /* the map, kept between samples */
+static int ntiles;
 static int sel_row, scroll_row;
 static struct row *rows;
 static int nrows, rows_cap;
@@ -473,6 +478,9 @@ static void drop_app(struct app *a)
 		}
 	if (sel_app == a)
 		sel_app = NULL;
+	for (int i = 0; i < ntiles; i++)
+		if (tiles[i].app == a)
+			ntiles = 0; /* makes a new map */
 	free(a);
 }
 
@@ -1776,9 +1784,6 @@ static void draw_river(int y, int h)
 
 /* -------------------------------------------------------------------- map */
 
-static struct tile tiles[MAX_TILES];
-static int ntiles;
-
 /* The worst aspect ratio when a row with this sum is laid along a side. */
 static double worst(double sum, double big, double small, double side)
 {
@@ -1786,37 +1791,29 @@ static double worst(double sum, double big, double small, double side)
 	return dmax(d2 * big / s2, s2 / (d2 * small));
 }
 
+/* Only the selected program gets more than its name and value. */
 static void draw_tile(const struct tile *t, double value, double share)
 {
 	struct app *spot = spotlight();
 	uint32_t base = t->app ? app_color(t->app) : mix(T->faint, T->bg, .3);
-	int dimmed = spot && t->app != spot, ty = t->y, room = t->w - 2;
+	int chosen = spot && t->app == spot, dimmed = spot && !chosen;
+	int ty = t->y + (t->h > 3), room = t->w - 2;
 	const char *name = t->app ? t->app->name : "others";
-	uint32_t ink = T->ink;
-	char v[40], n[16];
+	uint32_t ink = dimmed || !t->app ? T->text : T->ink;
+	char v[40], n[48];
 
 	if (dimmed)
 		base = mix(base, T->bg, .62);
-	if (dimmed || !t->app)
-		ink = T->text;
-	for (int r = 0; r < t->h; r++) {
-		double f = t->h > 1 ? (double)r / (t->h - 1) : 0;
-		uint32_t bg = depth == 24 ? mix(mix(base, T->bright, .10),
-		                                mix(base, T->bg, .24), f) : base;
+	for (int r = 0; r < t->h; r++)
 		for (int c = 0; c < t->w; c++) {
 			int right = c == t->w - 1, bottom = r == t->h - 1 && t->h > 1;
 			set(t->y + r, t->x + c, right ? 0x2595 : bottom ? 0x2581 : ' ',
-			    T->bg, bg, 0);
+			    T->bg, base, 0);
 		}
-	}
 	if (t->w < 4)
 		return;
-	if (t->h > 3)
-		ty++;
-	if (room < 1)
-		return;
 	put(ty, t->x + 1, t->x + 1 + room, ink, KEEP, BOLD | CUT |
-	    (t->app && t->app == spot ? REV : 0), name);
+	    (chosen ? REV : 0), name);
 	if (lens_mem)
 		fmt_kb(v, sizeof v, value);
 	else
@@ -1829,106 +1826,28 @@ static void draw_tile(const struct tile *t, double value, double share)
 	}
 	if ((int)strlen(v) <= room)
 		put(ty + 1, t->x + 1, t->x + 1 + room, ink, KEEP, 0, v);
-	if (t->h >= 5 && t->app && t->app->count > 1 && room >= 5) {
-		snprintf(n, sizeof n, "×%d", t->app->count);
+	if (!chosen || t->h < 5)
+		return;
+	snprintf(n, sizeof n, "%.0f%% of use", share * 100);
+	if (text_width(n) <= room)
 		put(ty + 2, t->x + 1, t->x + 1 + room, ink, KEEP, 0, n);
-	}
-	if (t->h >= 6 && t->w >= 12) {
-		snprintf(n, sizeof n, "%.0f%%", share * 100);
-		put_right(t->y + t->h - 2, t->x + t->w - 2, mix(ink, base, .35),
-		          KEEP, 0, n);
-	}
+	snprintf(n, sizeof n, "%d process%s", t->app->count,
+	         t->app->count == 1 ? "" : "es");
+	if (t->h >= 6 && text_width(n) <= room)
+		put(ty + 3, t->x + 1, t->x + 1 + room, ink, KEEP, 0, n);
 }
 
 /*
  * Squarified treemap. Tiles are measured in half rows so that they look
- * square on the screen.
+ * square on the screen. The last value belongs to no program if others is set.
  */
-static void draw_map(int y, int x, int h, int w)
+static void lay_out(struct app *const *item, const double *value, int n,
+                    int others, double total)
 {
-	static struct app **item;
-	static int cap;
-	double value[MAX_TILES], total = 0, others = 0;
-	double rx = x, ry = 0, rw, rh, area;
-	int n = 0, used = 0;
+	double rx = map.x, ry = 0, rw = map.w, rh = 2.0 * map.h;
+	double area = rw * rh;
 
-	w -= x;
-	rw = w;
-	for (int r = 0; r < h; r++)
-		fill(y + r, x, w, T->bg);
-	put(y, x + 1, x + w, T->bright, KEEP, BOLD, "Map");
-	put(y, x + 5, x + w, T->dim, KEEP, 0, lens_mem ?
-	    "who holds the memory" : "who uses the processor");
-	y++;
-	h--;
-	map = (struct rect){ x, y, w, h };
 	ntiles = 0;
-
-	if (napps > cap) {
-		cap = napps + 64;
-		item = grow(item, (size_t)cap, sizeof *item);
-	}
-	for (int i = 0; i < napps; i++) {
-		apps[i]->w = 0;
-		apps[i]->count = 0;
-	}
-	/* An average, or the tiles would jump about at every sample. */
-	for (int k = 0; k < SMOOTH; k++) {
-		const struct snap *s = snap_at(cur->seq - k);
-		if (s && !s->seq && k)
-			break; /* the first sample has nothing to compare with */
-		for (int i = 0; s && i < s->n; i++) {
-			s->e[i].p->app->w += value_of(&s->e[i]);
-			if (!k)
-				s->e[i].p->app->count++;
-		}
-		used += !!s;
-	}
-	for (int i = 0; i < napps; i++)
-		if (apps[i]->w > 0) {
-			struct app *a = apps[i];
-			int k = n++;
-			a->w /= used;
-			total += a->w;
-			for (; k && item[k - 1]->order > a->order; k--)
-				item[k] = item[k - 1];
-			item[k] = a;
-		}
-	/* Change places only when the difference is clear. */
-	for (int i = 1; i < n; i++) {
-		struct app *a = item[i];
-		int k = i;
-		for (; k && a->w > item[k - 1]->w * 1.35; k--)
-			item[k] = item[k - 1];
-		item[k] = a;
-	}
-	for (int i = 0; i < napps; i++)
-		apps[i]->order = INT_MAX;
-	for (int i = 0; i < n; i++)
-		item[i]->order = i;
-	if (total < (lens_mem ? 1 : .3) || w < 4 || h < 1) {
-		put(y + h / 2, x + imax((w - 9) / 2, 0), x + w, T->faint, KEEP, 0,
-		    "all quiet");
-		return;
-	}
-	{ /* Too small to be read: collect them in one tile. */
-		int keep = 0;
-		for (int i = 0; i < n; i++)
-			if (keep < MAX_TILES - 1 && item[i]->w / total * w * h >= 9)
-				item[keep++] = item[i];
-			else
-				others += item[i]->w;
-		n = keep;
-	}
-	if (n == MAX_TILES)
-		n--;
-	for (int i = 0; i < n; i++)
-		value[i] = item[i]->w;
-	if (others > 0)
-		value[n++] = others;
-
-	rh = 2.0 * h;
-	area = rw * rh;
 	for (int i = 0; i < n; ) {
 		double side = dmin(rw, rh), sum = 0, big = 0, small = 1e300, at = 0;
 		double thick;
@@ -1961,15 +1880,14 @@ static void draw_map(int y, int x, int h, int w)
 			}
 			at += len;
 			t->x = (int)(x0 + .5);
-			t->w = imin((int)(x1 + .5), x + w) - t->x;
+			t->w = imin((int)(x1 + .5), map.x + map.w) - t->x;
 			t->y = (int)(y0 / 2 + .5);
-			t->h = imin((int)(y1 / 2 + .5), h) - t->y;
-			t->y += y;
-			t->app = i == n - 1 && others > 0 ? NULL : item[i];
-			if (t->w < 1 || t->h < 1)
-				continue;
-			draw_tile(t, value[i], value[i] / total);
-			ntiles++;
+			t->h = imin((int)(y1 / 2 + .5), map.h) - t->y;
+			t->y += map.y;
+			t->app = others && i == n - 1 ? NULL : item[i];
+			t->share = value[i] / total;
+			if (t->w > 0 && t->h > 0)
+				ntiles++;
 		}
 		if (rw <= rh) {
 			ry += thick;
@@ -1978,6 +1896,139 @@ static void draw_map(int y, int x, int h, int w)
 			rx += thick;
 			rw -= thick;
 		}
+	}
+}
+
+/* Has the use changed so much that the tiles give a wrong picture? */
+static int map_is_old(double total)
+{
+	double moved = 0, rest = 1;
+
+	for (int i = 0; i < napps; i++)
+		apps[i]->mark = 0;
+	for (int i = 0; i < ntiles; i++)
+		if (tiles[i].app) {
+			double now = tiles[i].app->w / total;
+			tiles[i].app->mark = 1;
+			moved += dmax(now - tiles[i].share, tiles[i].share - now);
+			rest -= now;
+		}
+	for (int i = 0; i < ntiles; i++)
+		if (!tiles[i].app)
+			rest -= tiles[i].share;
+	moved += dmax(rest, -rest);
+	if (moved / 2 > MAP_DRIFT)
+		return 1;
+	for (int i = 0; i < napps && ntiles < MAX_TILES; i++)
+		if (!apps[i]->mark && apps[i]->w / total >= MAP_NEW)
+			return 1;
+	return 0;
+}
+
+static void draw_map(int y, int x, int h, int w)
+{
+	static struct app **item;
+	static int cap;
+	/* What the present tiles were made for. */
+	static struct { struct rect r; int mem, live; long seq; int64_t at; } made;
+	double total = 0, rest;
+	int n = 0, used = 0, live = pin < 0;
+
+	w -= x;
+	for (int r = 0; r < h; r++)
+		fill(y + r, x, w, T->bg);
+	put(y, x + 1, x + w, T->bright, KEEP, BOLD, "Map");
+	put(y, x + 5, x + w, T->dim, KEEP, 0, lens_mem ?
+	    "who holds the memory" : "who uses the processor");
+	map = (struct rect){ x, y + 1, w, h - 1 };
+
+	if (napps > cap) {
+		cap = napps + 64;
+		item = grow(item, (size_t)cap, sizeof *item);
+	}
+	for (int i = 0; i < napps; i++) {
+		apps[i]->w = 0;
+		apps[i]->count = 0;
+	}
+	for (int k = 0; k < SMOOTH; k++) {
+		const struct snap *s = snap_at(cur->seq - k);
+		if (s && !s->seq && k)
+			break; /* the first sample has nothing to compare with */
+		for (int i = 0; s && i < s->n; i++) {
+			s->e[i].p->app->w += value_of(&s->e[i]);
+			if (!k)
+				s->e[i].p->app->count++;
+		}
+		used += !!s;
+	}
+	for (int i = 0; i < napps; i++) {
+		apps[i]->w /= used;
+		total += apps[i]->w;
+	}
+	if (total < (lens_mem ? 1 : .3) || w < 4 || h < 2) {
+		ntiles = 0;
+		put(y + 1 + h / 2, x + imax((w - 9) / 2, 0), x + w, T->faint, KEEP,
+		    0, "all quiet");
+		return;
+	}
+
+	/*
+	 * Tiles that move at every sample are restless to look at. They stay
+	 * until the picture is wrong, and only the numbers are updated. A
+	 * rewound view always gets the map of its own moment.
+	 */
+	if (!ntiles || memcmp(&made.r, &map, sizeof map) || made.mem != lens_mem ||
+	    made.live != live || (live ? cur->mono - made.at >= MAP_HOLD &&
+	    map_is_old(total) : cur->seq != made.seq)) {
+		double value[MAX_TILES], others = 0;
+		int keep = 0;
+
+		for (int i = 0; i < napps; i++)
+			if (apps[i]->w > 0) { /* in the order of the last map */
+				struct app *a = apps[i];
+				int k = n++;
+				for (; k && item[k - 1]->order > a->order; k--)
+					item[k] = item[k - 1];
+				item[k] = a;
+			}
+		/* Change places only when the difference is clear. */
+		for (int i = 1; i < n; i++) {
+			struct app *a = item[i];
+			int k = i;
+			for (; k && a->w > item[k - 1]->w * 1.35; k--)
+				item[k] = item[k - 1];
+			item[k] = a;
+		}
+		for (int i = 0; i < napps; i++)
+			apps[i]->order = INT_MAX;
+		/* What is too small to be read goes into one tile. */
+		for (int i = 0; i < n; i++) {
+			item[i]->order = i;
+			if (keep < MAX_TILES - 1 &&
+			    item[i]->w / total * map.w * map.h >= 24) {
+				value[keep] = item[i]->w;
+				item[keep++] = item[i];
+			} else {
+				others += item[i]->w;
+			}
+		}
+		if (others > 0)
+			value[keep++] = others;
+		lay_out(item, value, keep, others > 0, total);
+		made.r = map;
+		made.mem = lens_mem;
+		made.live = live;
+		made.seq = cur->seq;
+		made.at = cur->mono;
+	}
+
+	rest = total;
+	for (int i = 0; i < ntiles; i++)
+		if (tiles[i].app)
+			rest -= tiles[i].app->w;
+	for (int i = 0; i < ntiles; i++) {
+		double v = tiles[i].app ? tiles[i].app->w : dmax(rest, 0);
+		draw_tile(&tiles[i], v, v / total);
 	}
 }
 
@@ -2491,7 +2542,7 @@ static void render(void)
 	for (int i = 0; i < R * C; i++)
 		back[i] = (struct cell){ ' ', T->text, T->bg, 0 };
 	river = list = map = (struct rect){ 0, 0, 0, 0 };
-	ntiles = ncolumns = 0;
+	ncolumns = 0;
 	build_rows();
 	if (R < 10 || C < 40) {
 		put(0, 0, C, T->text, KEEP, 0, "dctop needs 40x10");
@@ -2737,7 +2788,7 @@ static void on_mouse(int b, int x, int y, int press)
 				set_sort(columns[i].sort);
 				return;
 			}
-	for (int i = 0; i < ntiles; i++) {
+	for (int i = 0; map.h && i < ntiles; i++) {
 		struct rect r = { tiles[i].x, tiles[i].y, tiles[i].w, tiles[i].h };
 		if (tiles[i].app && inside(&r, x, y)) {
 			if (tiles[i].app == spotlight())

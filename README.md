@@ -103,7 +103,10 @@ The mouse works too: click the river, a tile, a row or a column heading. Hold
   outside your container.
 * The scale of the river is a share of the whole machine and adapts to the
   load. In the list, 100 % is one core, as in `top`.
-* The map shows an average of the last five samples to keep the tiles still.
+* The map is calm on purpose. It shows at most seven programs and an average
+  of the last ten samples. The numbers are always up to date, but the tiles
+  move only when the shares have changed clearly, at most every five seconds.
+  Select a program to see its share and its number of processes.
 * Memory is the resident size, as in `top`. Memory that processes share is
   counted for each of them, so the river is scaled to the real total.
 * dctop remembers 900 samples, 15 minutes at the default rate. With very many

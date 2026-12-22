@@ -64,7 +64,7 @@ dctop -1 -n 10         # print the ten busiest and exit
 | `-g`, `--group` | one row per program |
 | `-T`, `--tree` | process tree |
 | `-w`, `--whole` | 100 % is the whole machine, not one core |
-| `-t`, `--theme NAME` | `aurora`, `ember`, `lagoon` or `paper` (light) |
+| `-t`, `--theme NAME` | color theme, see [Themes](#themes) |
 | `-1`, `--once` | print a table and exit; default without a terminal |
 | `-n`, `--lines N` | rows in that table (default 20) |
 | `--colors N` | `0`, `16`, `256` or `24bit`; normally detected |
@@ -90,11 +90,46 @@ dctop -1 -n 10         # print the ten busiest and exit
 | `w` | 100 % is one core, or the whole machine |
 | `K` | show or hide kernel threads |
 | `+` `-` | sample more or less often |
-| `c` | next color theme |
+| `c`, `C` | next and previous color theme |
 | `?`, `q` | help, quit |
 
 The mouse works too: click the river, a tile, a row or a column heading. Hold
 `Shift` to select text in most terminals.
+
+## Themes
+
+`c` and `C` go through the themes, and `-t NAME` begins with one. To keep it,
+add `alias dctop='dctop -t neon'` to your shell's startup file.
+
+![The same moment in all twelve themes](screenshots/themes.jpg)
+
+| Theme | |
+|---|---|
+| `aurora` | dark blue with all colors (default) |
+| `ember` | glowing reds and yellows |
+| `lagoon` | sea greens and blues |
+| `paper` | light and warm |
+| `neon` | bright pink and cyan on violet |
+| `forest` | moss, leaves and bark |
+| `fjord` | muted colors on blue gray |
+| `harvest` | warm retro colors on brown |
+| `candy` | soft pastels |
+| `phosphor` | green like an old monitor |
+| `contrast` | strong colors on black, the easiest to read |
+| `snow` | light and cool |
+
+## Colors in tmux
+
+tmux reduces the colors unless it knows that your terminal can show them all.
+If dctop looks worse in tmux than outside, add this to `~/.tmux.conf`:
+
+```
+set -as terminal-features ",*:RGB"
+```
+
+tmux before 3.2 needs `set -ga terminal-overrides ",*:Tc"` instead. Then run
+`tmux source-file ~/.tmux.conf`, detach and attach again, and restart dctop.
+To check it, run `tmux info | grep setrgbf`: it must not say `[missing]`.
 
 ## Good to know
 
@@ -105,7 +140,8 @@ The mouse works too: click the river, a tile, a row or a column heading. Hold
   load. In the list, 100 % is one core, as in `top`.
 * The map is calm on purpose. It shows at most seven programs and an average
   of the last ten samples. The numbers are always up to date, but the tiles
-  move only when the shares have changed clearly, at most every five seconds.
+  move only when the shares have changed clearly, usually at most every five
+  seconds.
   Select a program to see its share and its number of processes.
 * Memory is the resident size, as in `top`. Memory that processes share is
   counted for each of them, so the river is scaled to the real total.

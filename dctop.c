@@ -50,6 +50,7 @@
 #define GHOSTS       4             /* samples an exited process stays listed */
 #define SMOOTH       10            /* samples averaged for the map */
 #define MAP_HOLD     5000          /* ms the tiles stay put at least */
+#define MAP_HURRY    1500          /* the same when the map is badly wrong */
 #define MAP_DRIFT    .15           /* share that must move before they do */
 #define MAP_NEW      .10           /* share that earns a new program a tile */
 #define SLOTS        20            /* colors in a palette */
@@ -130,6 +131,8 @@ static int lens_mem;       /* river, map and strips show memory */
 static int sort_by = S_CPU, reverse;
 static int grouped, tree, layout, details, whole; /* whole: % of machine */
 static int show_kernel = 1;
+/* With 16 colors, some terminals can show only eight of them. */
+static int backgrounds = 16, foregrounds = 16;
 static int theme_no, depth = -1, unicode = -1, mouse = 1;
 static char filter[64];
 static const char *only_user;
@@ -212,6 +215,70 @@ static const struct theme {
 	    0x8f8207, 0x94ab39, 0x53933a, 0x44b879, 0x01967b,
 	    0x02b5b2, 0x0b90a2, 0x04aee0, 0x2386ce, 0x719cf5,
 	    0x7473d1, 0xac89e8, 0xa262b6, 0xd47abf, 0xbe5886 } },
+	{ "neon", 0x14091f, 0x1f132c, 0x362648, 0x604f74, 0x9787aa,
+	  0xd6cce2, 0xfaf7ff, 0x10e7e7, 0xff5dc4,
+	  0x845cf7, 0x14dfe0, 0xff71d6, 0xfe4f6d,
+	  0x14091f,
+	  { 0x04deae, 0x01b09d, 0x0cd9d6, 0x00acba, 0x01d3f8,
+	    0x0da7d6, 0x75c8fe, 0x2e9cfe, 0x9bbeff, 0x798dfe,
+	    0xb6b4fe, 0xa679ff, 0xd5a6fe, 0xce64e8, 0xff8ef3,
+	    0xea56bb, 0xff99c3, 0xfb4f86, 0xfe9fa3, 0xff5547 } },
+	{ "forest", 0x08120a, 0x111d13, 0x243427, 0x4c5d4f, 0x849487,
+	  0xcad4cc, 0xf5faf6, 0xa4d76a, 0xe4b750,
+	  0x258b86, 0x68c36d, 0xe7bf4a, 0xe76444,
+	  0x08120a,
+	  { 0xffa383, 0xbf6e40, 0xda8d52, 0xf3ad66, 0xb17a21,
+	    0xc69a3e, 0xdbbb5c, 0x98871c, 0xa9a745, 0xb9c86a,
+	    0x76923b, 0x83b262, 0x90d189, 0x499a5f, 0x55b886,
+	    0x65d6ae, 0x0c9c83, 0x20b9ab, 0x45d6d3, 0x0a98a0 } },
+	{ "fjord", 0x1d2734, 0x263140, 0x344457, 0x5a6a80, 0x94a3b7,
+	  0xcfd8e5, 0xf1f5fb, 0x7fcbde, 0xcf9ed1,
+	  0x6690bb, 0x8ec899, 0xecc980, 0xdd7577,
+	  0x0c1723,
+	  { 0xe19ba3, 0xfab3a7, 0xdea182, 0xeebd8c, 0xcbad71,
+	    0xd2ca89, 0xaab97c, 0xadd59f, 0x84c29b, 0x8adac3,
+	    0x6bc3bf, 0x82d7e6, 0x74bcdc, 0x99cdfc, 0x96b1e8,
+	    0xbec1fe, 0xb9a5e0, 0xdfb6ec, 0xd49dc6, 0xf4b1cb } },
+	{ "harvest", 0x201910, 0x2a2318, 0x413628, 0x6a5e4f, 0xa19788,
+	  0xdad3ca, 0xf4f1ed, 0xf7b83d, 0xeb8656,
+	  0x4697a0, 0xa6be4e, 0xf5ae39, 0xf14f43,
+	  0x150e06,
+	  { 0xdb7771, 0xf79873, 0xd08441, 0xe2a84f, 0xb3962a,
+	    0xb9bb55, 0x83a64c, 0x81c980, 0x41b07f, 0x40ceb4,
+	    0x09aeae, 0x2fc9e2, 0x26a6d5, 0x6cbbff, 0x6f97e5,
+	    0xa5abff, 0xa187dc, 0xd19cec, 0xc47abc, 0xef92c2 } },
+	{ "candy", 0x1b131c, 0x261d28, 0x3d303f, 0x685b6c, 0xa699a9,
+	  0xdfd8e1, 0xfaf7fb, 0xffafd4, 0x84d7fe,
+	  0x86acea, 0x7deabd, 0xf7dd7d, 0xfe7b94,
+	  0x1b131c,
+	  { 0xfec2c8, 0xfea292, 0xfec6aa, 0xf0ae6a, 0xf8ce78,
+	    0xccc064, 0xcae088, 0x99cf86, 0x93ebb5, 0x61d6b8,
+	    0x6aece8, 0x50d2e6, 0x9bdffe, 0x82c5ff, 0xbfd5ff,
+	    0xb3b6ff, 0xdbcafe, 0xdda6ee, 0xfebced, 0xf89ec3 } },
+	{ "phosphor", 0x000d01, 0x021a04, 0x0e3111, 0x3b603d, 0x769676,
+	  0xbdd1bd, 0xeff8ef, 0x75fa69, 0xdfe044,
+	  0x1e7729, 0x45c244, 0xbaed3f, 0xf9c718,
+	  0x000d01,
+	  { 0xfbdf0a, 0x8d8303, 0xb8b40b, 0x989d01, 0xbfd10a,
+	    0xcfef46, 0x6e8e03, 0x8ac319, 0x68ab00, 0x88df57,
+	    0x95fc7e, 0x0f9b23, 0x3fcd63, 0x01b25b, 0x2ae78e,
+	    0x67ffb8, 0x0a976c, 0x0fcb9c, 0x0dae8c, 0x0ee3c0 } },
+	{ "contrast", 0x000000, 0x1c1c1c, 0x424242, 0x808080, 0xb9b9b9,
+	  0xf0f0f0, 0xffffff, 0x14fdfd, 0xf7ea3c,
+	  0x2da6fa, 0x45f45c, 0xffdc4f, 0xff5352,
+	  0x000000,
+	  { 0xfeb3bb, 0xfe6652, 0xffb894, 0xdd8809, 0xffbf03,
+	    0xb1a103, 0xbbdc0a, 0x4dbb01, 0x0ff091, 0x09b898,
+	    0x03e8e3, 0x09b2c7, 0x7ed8ff, 0x29a5fe, 0xb1cbfe,
+	    0x908ffe, 0xd3bdfe, 0xd567f5, 0xfeaaea, 0xff53a8 } },
+	{ "snow", 0xf0f6fc, 0xe3e9ef, 0xc7cfd7, 0x9299a1, 0x5e646a,
+	  0x333639, 0x111213, 0x0961bb, 0x8a3db8,
+	  0x60a7d6, 0x179765, 0xca8a10, 0xd42f34,
+	  0x111213,
+	  { 0xd26d8a, 0xf28787, 0xd47453, 0xe89452, 0xc0851f,
+	    0xc7a83a, 0x969929, 0x91bb5e, 0x56a761, 0x47c496,
+	    0x0ca999, 0x11c2cb, 0x0aa2c3, 0x4bb6f2, 0x5894e0,
+	    0x90a4fd, 0x9382db, 0xc393e9, 0xbc74bb, 0xe488be } },
 };
 #define NTHEMES ((int)(sizeof themes / sizeof *themes))
 #define T (&themes[theme_no])
@@ -899,16 +966,6 @@ static void flush_out(void)
 	out_n = 0;
 }
 
-/* The Linux console has only eight backgrounds. */
-static int backgrounds(void)
-{
-	static int n;
-	const char *term = getenv("TERM");
-	if (!n)
-		n = term && !strcmp(term, "linux") ? 8 : 16;
-	return n;
-}
-
 static uint32_t mix(uint32_t a, uint32_t b, double t)
 {
 	uint32_t r = 0;
@@ -977,7 +1034,9 @@ static void emit_color(uint32_t c, int bg)
 	} else if (depth == 8) {
 		emitf("\033[%d;5;%dm", bg ? 48 : 38, to_256(c));
 	} else if (depth == 4) {
-		i = to_16(c, bg ? backgrounds() : 16);
+		i = to_16(c, bg ? backgrounds : foregrounds);
+		if (!bg && !i && foregrounds == 8 && (c >> 8 & 255) >= 0x40)
+			i = 7; /* there is no dark gray, and black is not seen */
 		emitf("\033[%dm", (bg ? 40 : 30) + (i < 8 ? i : i + 52));
 	}
 }
@@ -1215,7 +1274,7 @@ static uint32_t app_color(struct app *a)
 	/* With 16 colors, use those that are colors. Nothing is readable on the
 	 * dark blue, which is also the color of the bars. */
 	static const int vivid[11] = { 6, 3, 2, 5, 1, 14, 11, 10, 13, 12, 9 };
-	int n = depth != 4 ? SLOTS : backgrounds() == 8 ? 5 : 11;
+	int n = depth != 4 ? SLOTS : backgrounds == 8 ? 5 : 11;
 
 	if (a->slot < 0) {
 		int used[SLOTS] = { 0 }, best;
@@ -1850,7 +1909,7 @@ static void draw_tile(const struct tile *t, double value, double share)
 	char v[40], n[48];
 
 	if (depth == 4 && !t->app)
-		base = ansi[backgrounds() == 8 ? 7 : 8];
+		base = ansi[backgrounds == 8 ? 7 : 8];
 	if (dimmed && depth != 4)
 		base = mix(base, T->bg, .62);
 	if ((dimmed && depth != 4) || (!t->app && depth != 4))
@@ -1969,7 +2028,10 @@ static void lay_out(struct app *const *item, const double *value, int n,
 	}
 }
 
-/* Has the use changed so much that the tiles give a wrong picture? */
+/*
+ * Has the use changed so much that the tiles give a wrong picture? Returns 2
+ * if it is badly wrong.
+ */
 static int map_is_old(double total)
 {
 	double moved = 0, rest = 1;
@@ -1980,6 +2042,8 @@ static int map_is_old(double total)
 		if (tiles[i].app) {
 			double now = tiles[i].app->w / total;
 			tiles[i].app->mark = 1;
+			if (tiles[i].share - now > .05 && now < tiles[i].share / 3)
+				return 2; /* a large tile for almost nothing */
 			moved += dmax(now - tiles[i].share, tiles[i].share - now);
 			rest -= now;
 		}
@@ -1988,7 +2052,7 @@ static int map_is_old(double total)
 			rest -= tiles[i].share;
 	moved += dmax(rest, -rest);
 	if (moved / 2 > MAP_DRIFT)
-		return 1;
+		return moved / 2 > 2 * MAP_DRIFT ? 2 : 1;
 	for (int i = 0; i < napps && ntiles < MAX_TILES; i++)
 		if (!apps[i]->mark && apps[i]->w / total >= MAP_NEW)
 			return 1;
@@ -2002,7 +2066,7 @@ static void draw_map(int y, int x, int h, int w)
 	/* What the present tiles were made for. */
 	static struct { struct rect r; int mem, live; long seq; int64_t at; } made;
 	double total = 0, rest;
-	int n = 0, used = 0, live = pin < 0;
+	int n = 0, used = 0, live = pin < 0, old;
 
 	w -= x;
 	for (int r = 0; r < h; r++)
@@ -2048,9 +2112,10 @@ static void draw_map(int y, int x, int h, int w)
 	 * until the picture is wrong, and only the numbers are updated. A
 	 * rewound view always gets the map of its own moment.
 	 */
+	old = live && ntiles ? map_is_old(total) : 0;
 	if (!ntiles || memcmp(&made.r, &map, sizeof map) || made.mem != lens_mem ||
-	    made.live != live || (live ? cur->mono - made.at >= MAP_HOLD &&
-	    map_is_old(total) : cur->seq != made.seq)) {
+	    made.live != live || (live ? old && cur->mono - made.at >=
+	    (old == 2 ? MAP_HURRY : MAP_HOLD) : cur->seq != made.seq)) {
 		double value[MAX_TILES], others = 0;
 		int keep = 0;
 
@@ -2589,7 +2654,7 @@ static void draw_help(void)
 		{ "w", "100 % is one core, or the whole machine" },
 		{ "K", "show or hide kernel threads" },
 		{ "+ -", "sample more or less often" },
-		{ "c", "next color theme" },
+		{ "c  C", "next and previous color theme" },
 		{ "q", "quit" },
 		{ "", "" },
 		{ "Mouse", "click the river, a tile, a row or a heading" },
@@ -3033,8 +3098,8 @@ static void on_key(int k)
 		say(whole ? "100 %% is the whole machine" : "100 %% is one core");
 		break;
 	case 'K': show_kernel = !show_kernel; break;
-	case 'c':
-		theme_no = (theme_no + 1) % NTHEMES;
+	case 'c': case 'C':
+		theme_no = (theme_no + (k == 'c' ? 1 : NTHEMES - 1)) % NTHEMES;
 		say("Theme %s", T->name);
 		break;
 	case '+': case '-': {
@@ -3103,13 +3168,13 @@ static void read_keys(void)
 		ssize_t r = read(STDIN_FILENO, b + n, sizeof b - 1 - (size_t)n);
 		int at = 0, key, len;
 
-		if (r <= 0 && !n) {
+		if (r <= 0) {
 			/* Readable but nothing to read: the terminal is gone. */
 			if (!r || (errno != EINTR && errno != EAGAIN))
 				quit = 1;
 			return;
 		}
-		n += r > 0 ? (int)r : 0;
+		n += (int)r;
 		b[n] = 0;
 		while (at < n && (len = parse_key(b + at, n - at, &key))) {
 			on_key(key);
@@ -3293,7 +3358,8 @@ static void usage(FILE *f)
 "  -g, --group           one row per program\n"
 "  -T, --tree            process tree\n"
 "  -w, --whole           100 % is the whole machine, not one core\n"
-"  -t, --theme NAME      aurora, ember, lagoon or paper\n"
+"  -t, --theme NAME      aurora, ember, lagoon, neon, forest, fjord, harvest,\n"
+"                        candy, phosphor, contrast, or the light paper, snow\n"
 "  -1, --once            print a table and exit; default without a terminal\n"
 "  -n, --lines N         rows in that table (default 20)\n"
 "      --colors N        0, 16, 256 or 24bit; normally detected\n"
@@ -3320,6 +3386,38 @@ static double number(const char *s, double lo, double hi, const char *what)
 	return v;
 }
 
+/*
+ * tmux takes all colors, but converts them to what it believes the terminal
+ * outside can show, and that looks bad if we do not know about it. TERM and
+ * COLORTERM say nothing here, so look at the codes that tmux is going to send:
+ * setrgbf is missing without 24-bit colors, and setaf tells about 256 colors.
+ */
+static int tmux_depth(void)
+{
+	char line[512];
+	int colors = 0, known = 0;
+	FILE *f = popen("tmux info 2>/dev/null", "r");
+
+	while (f && fgets(line, sizeof line, f)) {
+		if (strstr(line, " setrgbf: (string)"))
+			colors = 24;
+		else if (strstr(line, " setaf: (string)")) {
+			known = 1;
+			if (strstr(line, "38;5;"))
+				colors = imax(colors, 8);
+		}
+	}
+	if (f)
+		pclose(f);
+	if (!known)
+		return 8; /* no answer: every tmux understands these */
+	if (!colors) {
+		backgrounds = foregrounds = 8;
+		return 4;
+	}
+	return colors;
+}
+
 static int detect_depth(void)
 {
 	const char *ct = getenv("COLORTERM"), *term = getenv("TERM");
@@ -3330,6 +3428,8 @@ static int detect_depth(void)
 
 	if (getenv("NO_COLOR") && *getenv("NO_COLOR"))
 		return 0;
+	if (getenv("TMUX") && term && strcmp(term, "dumb"))
+		return tmux_depth();
 	if (!term || !strcmp(term, "dumb") || !strncmp(term, "vt", 2))
 		return 0;
 	if (ct && (!strcmp(ct, "truecolor") || !strcmp(ct, "24bit")))
@@ -3337,15 +3437,6 @@ static int detect_depth(void)
 	for (size_t i = 0; i < sizeof full / sizeof *full; i++)
 		if (strstr(term, full[i]))
 			return 24;
-	/*
-	 * tmux often calls itself "screen", which promises little. It takes all
-	 * colors and converts them to what the terminal outside can show. The
-	 * version is told since 3.2; older ones may not know 24-bit colors.
-	 */
-	if (getenv("TMUX")) {
-		const char *program = getenv("TERM_PROGRAM");
-		return program && !strcmp(program, "tmux") ? 24 : 8;
-	}
 	/* Windows Terminal; inside tmux the variable says nothing. */
 	if (getenv("WT_SESSION") && !strncmp(term, "xterm", 5))
 		return 24;
@@ -3425,8 +3516,10 @@ int main(int argc, char **argv)
 		unicode = !strcasecmp(nl_langinfo(CODESET), "UTF-8") &&
 		          (!term || strcmp(term, "linux"));
 	}
+	if (getenv("TERM") && !strcmp(getenv("TERM"), "linux"))
+		backgrounds = 8;
 	if (depth < 0)
-		depth = detect_depth();
+		depth = once || !isatty(STDOUT_FILENO) ? 0 : detect_depth();
 	hz = sysconf(_SC_CLK_TCK);
 	if (hz <= 0)
 		hz = 100;

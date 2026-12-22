@@ -5,7 +5,7 @@ MANDIR ?= $(PREFIX)/share/man
 
 ALL_CFLAGS = -std=gnu11 -Wall -Wextra $(CFLAGS)
 
-dctop: dctop.c
+dctop: dctop.c dckit.h
 	$(CC) $(CPPFLAGS) $(ALL_CFLAGS) $(LDFLAGS) -o $@ dctop.c
 
 # One file that runs on any distribution with the same architecture.

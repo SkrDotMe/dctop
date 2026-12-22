@@ -80,7 +80,7 @@ dctop -1 -n 10         # print the ten busiest and exit
 | `Enter` | details of the process; with `g`, the processes of the program |
 | `Esc` | step back, in the end to live |
 | `v` | processor or memory |
-| `g`, `t` | one row per program, process tree |
+| `g`, `f` | one row per program, process tree |
 | `Tab` | change the layout |
 | `/` | filter by name, command, user or pid |
 | `P` `M` `T` `N` `U` `I` | sort by CPU, memory, time, pid, user, name |
@@ -90,33 +90,50 @@ dctop -1 -n 10         # print the ten busiest and exit
 | `w` | 100 % is one core, or the whole machine |
 | `K` | show or hide kernel threads |
 | `+` `-` | sample more or less often |
-| `c`, `C` | next and previous color theme |
-| `?`, `q` | help, quit |
+| `t` | choose a color theme |
+| `?` or `F1`, `q` | help, quit |
 
 The mouse works too: click the river, a tile, a row or a column heading. Hold
 `Shift` to select text in most terminals.
 
 ## Themes
 
-`c` and `C` go through the themes, and `-t NAME` begins with one. To keep it,
-add `alias dctop='dctop -t neon'` to your shell's startup file.
+Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
+screen, `Esc` brings the old one back. It is saved in `~/.config/dctop/config`, and
+`-t NAME` chooses one for one time.
 
-![The same moment in all twelve themes](screenshots/themes.jpg)
+![The same moment in twelve of the themes](screenshots/themes.jpg)
 
 | Theme | |
 |---|---|
-| `aurora` | dark blue with all colors (default) |
+| `default` | as `aurora` |
+| `midnight` | dark blue with clear colors |
+| `nord`, `gruvbox`, `dracula`, `solarized` | the well-known palettes |
 | `ember` | glowing reds and yellows |
-| `lagoon` | sea greens and blues |
-| `paper` | light and warm |
-| `neon` | bright pink and cyan on violet |
-| `forest` | moss, leaves and bark |
-| `fjord` | muted colors on blue gray |
-| `harvest` | warm retro colors on brown |
-| `candy` | soft pastels |
-| `phosphor` | green like an old monitor |
+| `paper`, `snow` | light: warm and cool |
+| `green`, `amber` | old monitors |
 | `contrast` | strong colors on black, the easiest to read |
-| `snow` | light and cool |
+| `colorblind` | nothing depends on telling red from green |
+| `mono` | grays only |
+| `terminal` | the 16 colors and the background of your terminal |
+| `aurora`, `forest`, `candy`, `lagoon`, `neon`, `fjord`, `harvest` | more colorful ones |
+
+## Settings shared by the dc programs
+
+This is optional. If you make the file `~/.config/dc/config`, all dc programs that
+know it take their theme from there, and `t` in one of them changes it for all:
+
+```ini
+theme = nord
+background = theme   # or terminal: leave the background alone
+color = auto         # or none, 16, 256, true
+mouse = yes
+ascii = no
+```
+
+A theme on the command line or in the configuration file of dctop goes before
+it. Your own themes can be in `~/.config/dc/themes/NAME.theme`, with lines such as
+`background = #101418`; the names of the colors are in `dckit.h`.
 
 ## Colors in tmux
 

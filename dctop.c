@@ -998,6 +998,7 @@ static void to_ascii(struct cell *c)
 	}
 	switch (ch) {
 	case 0x2502: case 0x251c: c->ch = '|'; break;
+	case 0x252c: c->ch = '+'; break;
 	case 0x2500: c->ch = '-'; break;
 	case 0x2594: c->ch = ' '; break;
 	case 0x2514: c->ch = '`'; break;
@@ -1448,6 +1449,19 @@ static struct app *spotlight(void)
 	return has_selection() ? sel_app : NULL;
 }
 
+/* The first and the last row stand out from the content between them. */
+static uint32_t bar_color(void) { return mix(T->line, T->accent, .12); }
+static uint32_t bar_text(void) { return mix(T->dim, T->text, .6); }
+
+/* Lines between the sections. */
+static uint32_t rule_color(void) { return mix(T->line, T->faint, .6); }
+
+static void rule(int y, int x)
+{
+	for (; x < C; x++)
+		set(y, x, 0x2500, rule_color(), T->bg, 0);
+}
+
 /* ----------------------------------------------------------------- header */
 
 static void draw_title(void)
@@ -1459,7 +1473,7 @@ static void draw_title(void)
 	time_t t = (time_t)(cur->wall / 1000);
 	long long up = cur->mono / 1000;
 
-	fill(0, 0, C, T->panel);
+	fill(0, 0, C, bar_color());
 	for (int i = 0; name[i]; i++, x++)
 		set(0, x, (uint32_t)name[i], mix(T->accent, T->accent2, i / 4.0),
 		    KEEP, BOLD);
@@ -1478,11 +1492,12 @@ static void draw_title(void)
 		right--;
 	}
 	x = put(0, x + 2, right, T->bright, KEEP, 0, hostname);
-	x = putf(0, x + 2, right, T->dim, KEEP, 0, "up %s",
+	x = putf(0, x + 2, right, bar_text(), KEEP, 0, "up %s",
 	         fmt_span(b, sizeof b, up));
-	x = put(0, x + 2, right, T->dim, KEEP, 0, "load ");
+	x = put(0, x + 2, right, bar_text(), KEEP, 0, "load ");
 	for (int i = 0; i < 3; i++)
-		x = putf(0, x, right, heat(cur->load[i] / ncpu), KEEP, 0, "%.2f ",
+		x = putf(0, x, right, mix(heat(cur->load[i] / ncpu),
+		         T->bright, .3), KEEP, 0, "%.2f ",
 		         cur->load[i]);
 	x++;
 	for (int i = 0; i < 3; i++) {
@@ -1491,7 +1506,7 @@ static void draw_title(void)
 		         i == 0 ? cur->n : i == 1 ? cur->threads : cur->running);
 		if (x + text_width(c) > right)
 			break;
-		x = put(0, x, right, T->dim, KEEP, 0, c);
+		x = put(0, x, right, bar_text(), KEEP, 0, c);
 	}
 }
 
@@ -1507,7 +1522,7 @@ static void bar(int y, int x, int w, double f, double f2, uint32_t second)
 	for (int i = 0; i < w; i++) {
 		int n = a - 8 * i, m = b - 8 * i;
 		uint32_t c = heat((i + .5) / w), under;
-		under = m >= 4 ? second : T->line;
+		under = m >= 4 ? second : mix(T->bg, T->line, .55);
 		if (n >= 8)
 			set(y, x + i, 0x2588, c, under, 0);
 		else if (n > 0)
@@ -1666,6 +1681,8 @@ static void draw_river(int y, int h)
 		x = putf(y, x, C, T->dim, KEEP, 0, " %s", b) + 2;
 		best->w = 0;
 	}
+	if (y == 2) /* no room for a line of its own above */
+		rule(y, x);
 
 	for (int i = 0; i < rh; i++)
 		fill(y + 1 + i, 0, C, T->bg);
@@ -1746,8 +1763,8 @@ static void draw_river(int y, int h)
 				    0, 0, spot && bottom < MAX_BANDS &&
 				    band[bottom] == spot ? REV : 0);
 			} else if (other < 0) {
-				/* A thin line at the top and in the middle of the scale. */
-				int grid = bottom > MAX_BANDS && (r + 1) % (rh / 2) == 0;
+				/* A thin line in the middle of the scale. */
+				int grid = bottom > MAX_BANDS && r + 1 == rh / 2;
 				set(cy, left + c, grid && !here ? 0x2594 : ' ', T->line,
 				    col[0], 0);
 			} else {
@@ -1757,8 +1774,8 @@ static void draw_river(int y, int h)
 		}
 	}
 
-	/* Time axis. */
-	fill(y + h - 1, 0, C, T->bg);
+	/* The time axis is the line between the river and the rest. */
+	rule(y + h - 1, 0);
 	for (int c = w - 1, step = 20; c >= 0; c -= step) {
 		const struct snap *s = snap_at(first + c);
 		const struct snap *now = snap_at(next_seq - 1);
@@ -1767,13 +1784,15 @@ static void draw_river(int y, int h)
 			continue;
 		ago = (now->mono - s->mono + 500) / 1000;
 		if (!ago)
-			snprintf(b, sizeof b, "now");
+			snprintf(b, sizeof b, " now ");
 		else if (ago < 60)
-			snprintf(b, sizeof b, "-%llds", ago);
+			snprintf(b, sizeof b, " -%llds ", ago);
 		else
-			snprintf(b, sizeof b, "-%lld:%02lld", ago / 60, ago % 60);
+			snprintf(b, sizeof b, " -%lld:%02lld ", ago / 60, ago % 60);
+		if (pin >= first + c - (int)strlen(b) && pin <= first + c + 2)
+			continue; /* the marker goes here */
 		if (left + c - (int)strlen(b) >= left)
-			put_right(y + h - 1, left + c + 1, T->faint, KEEP, 0, b);
+			put_right(y + h - 1, left + c + 2, T->dim, KEEP, 0, b);
 	}
 	if (pin >= 0) {
 		int c = (int)(pin - first);
@@ -1937,6 +1956,7 @@ static void draw_map(int y, int x, int h, int w)
 	w -= x;
 	for (int r = 0; r < h; r++)
 		fill(y + r, x, w, T->bg);
+	fill(y, x, w, T->panel); /* the same heading as the list has */
 	put(y, x + 1, x + w, T->bright, KEEP, BOLD, "Map");
 	put(y, x + 5, x + w, T->dim, KEEP, 0, lens_mem ?
 	    "who holds the memory" : "who uses the processor");
@@ -2430,19 +2450,19 @@ static int hint(int x, const char *key, const char *what)
 	if (x + w > C)
 		return C;
 	x = put(R - 1, x, C, T->accent, KEEP, BOLD, key);
-	return put(R - 1, x + 1, C, T->dim, KEEP, 0, what) + 2;
+	return put(R - 1, x + 1, C, bar_text(), KEEP, 0, what) + 2;
 }
 
 static void draw_footer(void)
 {
 	int x = 1, y = R - 1;
 
-	fill(y, 0, C, T->panel);
+	fill(y, 0, C, bar_color());
 	if (mode == M_FILTER) {
 		x = put(y, x, C, T->accent, KEEP, BOLD, "Filter ");
 		x = put(y, x, C - 2, T->bright, KEEP, 0, filter);
 		set(y, x, ' ', T->bg, T->accent, REV);
-		put(y, x + 3, C, T->faint, KEEP, 0, "Enter keep  Esc clear");
+		put(y, x + 3, C, bar_text(), KEEP, 0, "Enter keep  Esc clear");
 		return;
 	}
 	if (mode == M_NICE) {
@@ -2450,7 +2470,7 @@ static void draw_footer(void)
 		         target_name);
 		x = put(y, x, C - 2, T->bright, KEEP, 0, input);
 		set(y, x, ' ', T->bg, T->accent, REV);
-		put(y, x + 3, C, T->faint, KEEP, 0,
+		put(y, x + 3, C, bar_text(), KEEP, 0,
 		    "-20 first … 19 last   Enter set  Esc cancel");
 		return;
 	}
@@ -2458,10 +2478,10 @@ static void draw_footer(void)
 		x = putf(y, x, C, T->hot, KEEP, BOLD, "Signal %s ", target_name) + 1;
 		for (int i = 0; i < NSIGS; i++) {
 			int on = i == signal_no;
-			x = putf(y, x, C, on ? T->bg : T->dim, on ? T->hot : KEEP,
+			x = putf(y, x, C, on ? T->bg : bar_text(), on ? T->hot : KEEP,
 			         on ? BOLD | REV : 0, " %s ", sigs[i].name);
 		}
-		putf(y, x + 1, C, T->faint, KEEP, 0, "%s   Enter send  Esc cancel",
+		putf(y, x + 1, C, bar_text(), KEEP, 0, "%s   Enter send  Esc cancel",
 		     sigs[signal_no].what);
 		return;
 	}
@@ -2555,6 +2575,8 @@ static void render(void)
 	rh += rh & 1; /* the middle line is drawn between two rows */
 	if (R < 16)
 		rh = 0;
+	if (rh && R >= 28)
+		rule(y++, 0);
 	if (rh)
 		draw_river(y, rh);
 	y += rh;
@@ -2570,6 +2592,10 @@ static void render(void)
 			draw_details(y, lw + 1, body, C - lw - 1);
 		else
 			draw_map(y, lw + 1, body, C);
+		if (rh && back[(y - 1) * C + lw].ch == 0x2500) /* not over a time */
+			set(y - 1, lw, 0x252c, rule_color(), KEEP, 0);
+		for (int i = 0; i < body; i++)
+			set(y + i, lw, 0x2502, rule_color(), T->bg, 0);
 	} else if (details) {
 		draw_details(y, 0, body, C);
 	} else {

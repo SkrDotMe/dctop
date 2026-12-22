@@ -1,0 +1,87 @@
+.TH DCTOP 1 "December 2026" "dctop 1.0.0"
+.SH NAME
+dctop \- a colorful process viewer that remembers
+.SH SYNOPSIS
+.B dctop
+.RI [ options ]
+.SH DESCRIPTION
+Shows which programs use the processor and the memory, now and during the last
+minutes. Every program has a color of its own. The view can be rewound to any
+sample that is still remembered, and then shows the processes of that moment.
+.PP
+Without a terminal as its output, dctop prints one table and exits.
+.SH OPTIONS
+.TP
+.BR \-d ", " \-\-delay " \fISEC\fR"
+Seconds between samples, 0.1 to 60. The default is 1.
+.TP
+.BR \-s ", " \-\-sort " \fIKEY\fR"
+Sort by
+.BR cpu ", " mem ", " pid ", " time ", " user " or " name .
+.TP
+.BR \-f ", " \-\-filter " \fITEXT\fR"
+Show only processes whose name, command line or user contains TEXT, or whose
+pid it is.
+.TP
+.BR \-u ", " \-\-user " \fINAME\fR"
+Show only processes of this user.
+.TP
+.BR \-m ", " \-\-memory
+Begin with memory instead of the processor.
+.TP
+.BR \-g ", " \-\-group
+One row per program.
+.TP
+.BR \-T ", " \-\-tree
+Show the process tree.
+.TP
+.BR \-w ", " \-\-whole
+100 % is the whole machine, not one core.
+.TP
+.BR \-t ", " \-\-theme " \fINAME\fR"
+.BR aurora ", " ember ", " lagoon " or " paper .
+.TP
+.BR \-1 ", " \-\-once
+Print a table and exit.
+.TP
+.BR \-n ", " \-\-lines " \fIN\fR"
+Rows in that table. The default is 20.
+.TP
+.BR \-\-colors " \fIN\fR"
+.BR 0 ", " 16 ", " 256 " or " 24bit .
+Normally detected.
+.TP
+.BR \-\-ascii ", " \-\-unicode
+Force plain ASCII or Unicode drawing.
+.TP
+.B \-\-no\-mouse
+Leave the mouse to the terminal.
+.TP
+.BR \-h ", " \-\-help ", " \-V ", " \-\-version
+Show the help or the version.
+.SH KEYS
+Press
+.B ?
+in the program. The most important are the left and right arrows, which rewind
+and go forward,
+.B x
+for the busiest moment,
+.B Enter
+for details,
+.B v
+for memory and
+.B k
+to send a signal.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Use no colors.
+.TP
+.B COLORTERM
+.BR truecolor " or " 24bit
+turns on 24-bit colors.
+.SH EXIT STATUS
+0 on success, 1 on failure, 2 for a wrong option.
+.SH SEE ALSO
+.BR top (1),
+.BR proc (5)

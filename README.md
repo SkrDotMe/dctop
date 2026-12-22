@@ -102,7 +102,7 @@ Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
 screen, `Esc` brings the old one back. It is saved in `~/.config/dctop/config`, and
 `-t NAME` chooses one for one time.
 
-![The same moment in twelve of the themes](screenshots/themes.jpg)
+![Twelve of the themes](screenshots/themes.jpg)
 
 | Theme | |
 |---|---|

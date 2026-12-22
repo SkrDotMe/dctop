@@ -108,7 +108,7 @@ screen, `Esc` brings the old one back. It is saved in `~/.config/dctop/config`, 
 |---|---|
 | `default` | as `aurora` |
 | `midnight` | dark blue with clear colors |
-| `nord`, `gruvbox`, `dracula`, `solarized` | the well-known palettes |
+| `nord`, `gruvbox`, `dracula`, `solarized`, `tokyo-night`, `catppuccin`, `rose-pine` | the well-known palettes |
 | `ember` | glowing reds and yellows |
 | `paper`, `snow` | light: warm and cool |
 | `green`, `amber` | old monitors |
@@ -117,6 +117,7 @@ screen, `Esc` brings the old one back. It is saved in `~/.config/dctop/config`, 
 | `mono` | grays only |
 | `terminal` | the 16 colors and the background of your terminal |
 | `aurora`, `forest`, `candy`, `lagoon`, `neon`, `fjord`, `harvest` | more colorful ones |
+| `slate`, `teletext` | calm grays; bright colors on black, like on an old TV |
 
 ## Settings shared by the dc programs
 

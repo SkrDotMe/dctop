@@ -899,6 +899,16 @@ static void flush_out(void)
 	out_n = 0;
 }
 
+/* The Linux console has only eight backgrounds. */
+static int backgrounds(void)
+{
+	static int n;
+	const char *term = getenv("TERM");
+	if (!n)
+		n = term && !strcmp(term, "linux") ? 8 : 16;
+	return n;
+}
+
 static uint32_t mix(uint32_t a, uint32_t b, double t)
 {
 	uint32_t r = 0;
@@ -938,13 +948,14 @@ static int to_256(uint32_t c)
 	       ? index : 232 + g;
 }
 
+static const uint32_t ansi[16] = {
+	0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa,
+	0x00aaaa, 0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55,
+	0x5555ff, 0xff55ff, 0x55ffff, 0xffffff
+};
+
 static int to_16(uint32_t c, int n)
 {
-	static const uint32_t ansi[16] = {
-		0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa,
-		0x00aaaa, 0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55,
-		0x5555ff, 0xff55ff, 0x55ffff, 0xffffff
-	};
 	int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255, best = -1;
 	int vivid = imax(r, imax(g, b)) - imin(r, imin(g, b)) > 60;
 
@@ -966,9 +977,8 @@ static void emit_color(uint32_t c, int bg)
 	} else if (depth == 8) {
 		emitf("\033[%d;5;%dm", bg ? 48 : 38, to_256(c));
 	} else if (depth == 4) {
-		/* The Linux console has only eight backgrounds. */
-		i = to_16(c, bg ? 8 : 16);
-		emitf("\033[%dm", (bg ? 40 : i < 8 ? 30 : 82) + i);
+		i = to_16(c, bg ? backgrounds() : 16);
+		emitf("\033[%dm", (bg ? 40 : 30) + (i < 8 ? i : i + 52));
 	}
 }
 
@@ -1002,7 +1012,8 @@ static void to_ascii(struct cell *c)
 	case 0x2500: c->ch = '-'; break;
 	case 0x2594: c->ch = ' '; break;
 	case 0x2514: c->ch = '`'; break;
-	case 0x2595: c->ch = '|'; break;
+	case 0x2518: c->ch = '+'; break;
+	case 0x2590: c->ch = ' '; c->bg = c->fg; break;
 	case 0x25be: c->ch = 'v'; break;
 	case 0x25b4: c->ch = '^'; break;
 	case 0x203a: case 0x25b6: c->ch = '>'; break;
@@ -1109,6 +1120,8 @@ static void present(void)
 			char b[4];
 			if (!unicode)
 				to_ascii(&c);
+			if (depth == 4 && c.attr & BOLD && !to_16(c.fg, 16))
+				c.attr &= ~BOLD; /* bold black is gray on many terminals */
 			if (c.ch == ' ' && !c.attr)
 				c.fg = c.bg; /* invisible, do not send it */
 			if (!memcmp(&c, f, sizeof c))
@@ -1199,23 +1212,28 @@ static void tui_enter(void)
  */
 static uint32_t app_color(struct app *a)
 {
+	/* With 16 colors, use those that are colors. Nothing is readable on the
+	 * dark blue, which is also the color of the bars. */
+	static const int vivid[11] = { 6, 3, 2, 5, 1, 14, 11, 10, 13, 12, 9 };
+	int n = depth != 4 ? SLOTS : backgrounds() == 8 ? 5 : 11;
+
 	if (a->slot < 0) {
 		int used[SLOTS] = { 0 }, best;
 		uint32_t h = 2166136261u;
 		for (const char *s = a->name; *s; s++)
 			h = (h ^ (unsigned char)*s) * 16777619u;
-		best = (int)((h ^ h >> 15) % SLOTS);
+		best = (int)((h ^ h >> 15) % (unsigned)n);
 		for (int i = 0; i < napps; i++)
 			if (apps[i]->slot >= 0)
 				used[apps[i]->slot]++;
-		for (int i = 1, s = best; i < SLOTS; i++) {
-			s = (s + 7) % SLOTS;
+		for (int i = 1, s = best; i < n; i++) {
+			s = (s + 7) % n;
 			if (used[s] < used[best])
 				best = s;
 		}
 		a->slot = best;
 	}
-	return T->pal[a->slot];
+	return depth == 4 ? ansi[vivid[a->slot]] : T->pal[a->slot];
 }
 
 static uint32_t heat(double f)
@@ -1450,7 +1468,11 @@ static struct app *spotlight(void)
 }
 
 /* The first and the last row stand out from the content between them. */
-static uint32_t bar_color(void) { return mix(T->line, T->accent, .12); }
+static uint32_t bar_color(void)
+{
+	return depth == 4 ? ansi[4] : mix(T->line, T->accent, .12);
+}
+
 static uint32_t bar_text(void) { return mix(T->dim, T->text, .6); }
 
 /* Lines between the sections. */
@@ -1810,50 +1832,79 @@ static double worst(double sum, double big, double small, double side)
 	return dmax(d2 * big / s2, s2 / (d2 * small));
 }
 
-/* Only the selected program gets more than its name and value. */
+/*
+ * A tile is a card with its name in a heading and a gap to its neighbors.
+ * Only the selected program gets more than its name and value.
+ */
 static void draw_tile(const struct tile *t, double value, double share)
 {
 	struct app *spot = spotlight();
 	uint32_t base = t->app ? app_color(t->app) : mix(T->faint, T->bg, .3);
 	int chosen = spot && t->app == spot, dimmed = spot && !chosen;
-	int ty = t->y + (t->h > 3), room = t->w - 2;
+	int light = (T->bg >> 8 & 255) > 128, titled = t->h >= 3 && t->w >= 4;
+	int gap_x = t->x + t->w < map.x + map.w && t->w > 1;
+	int gap_y = t->y + t->h < map.y + map.h && t->h > 1;
+	int x = t->x + 1, end = t->x + t->w - 1, y = t->y;
 	const char *name = t->app ? t->app->name : "others";
-	uint32_t ink = dimmed || !t->app ? T->text : T->ink;
+	uint32_t ink = T->ink, band, title;
 	char v[40], n[48];
 
-	if (dimmed)
+	if (depth == 4 && !t->app)
+		base = ansi[backgrounds() == 8 ? 7 : 8];
+	if (dimmed && depth != 4)
 		base = mix(base, T->bg, .62);
+	if ((dimmed && depth != 4) || (!t->app && depth != 4))
+		ink = T->text;
+	band = mix(base, T->ink, dimmed && light ? .3 : .5);
+	title = light ? T->bg : T->bright;
+	if (depth == 4 || depth == 8) { /* few or no darker shades */
+		band = depth == 4 ? T->bg : T->line;
+		title = t->app ? base : T->text;
+	}
+	if (chosen) {
+		band = T->bright;
+		title = T->bg;
+	}
 	for (int r = 0; r < t->h; r++)
 		for (int c = 0; c < t->w; c++) {
-			int right = c == t->w - 1, bottom = r == t->h - 1 && t->h > 1;
-			set(t->y + r, t->x + c, right ? 0x2595 : bottom ? 0x2581 : ' ',
-			    T->bg, base, 0);
+			int right = gap_x && c == t->w - 1;
+			int bottom = gap_y && r == t->h - 1;
+			uint32_t bg = titled && !r ? band : base, ch = ' ';
+			if (!depth)
+				ch = right && bottom ? 0x2518 : right ? 0x2502 :
+				     bottom ? 0x2500 : ' ';
+			else if (right)
+				ch = 0x2590;
+			else if (bottom)
+				ch = unicode ? 0x2582 : '_';
+			set(y + r, t->x + c, ch, T->bg, bg, 0);
 		}
 	if (t->w < 4)
 		return;
-	put(ty, t->x + 1, t->x + 1 + room, ink, KEEP, BOLD | CUT |
-	    (chosen ? REV : 0), name);
 	if (lens_mem)
 		fmt_kb(v, sizeof v, value);
 	else
 		strcat((char *)fmt_cpu(v, sizeof v - 1, value), "%");
-	if (t->h < 3) {
-		int x = t->x + 1 + text_width(name) + 1;
-		if (x + (int)strlen(v) < t->x + t->w)
-			put(ty, x, t->x + t->w - 1, ink, KEEP, 0, v);
+	if (!titled) {
+		x = put(y, x, end, ink, KEEP, BOLD | CUT | (chosen ? REV : 0),
+		        name) + 1;
+		if (x + (int)strlen(v) <= end)
+			put(y, x, end, ink, KEEP, 0, v);
 		return;
 	}
-	if ((int)strlen(v) <= room)
-		put(ty + 1, t->x + 1, t->x + 1 + room, ink, KEEP, 0, v);
-	if (!chosen || t->h < 5)
+	put(y, x, end, title, KEEP, BOLD | CUT | (chosen ? REV : 0), name);
+	y += t->h >= 5 ? 2 : 1;
+	if (x + (int)strlen(v) <= end)
+		put(y, x, end, ink, KEEP, BOLD, v);
+	if (!chosen)
 		return;
 	snprintf(n, sizeof n, "%.0f%% of use", share * 100);
-	if (text_width(n) <= room)
-		put(ty + 2, t->x + 1, t->x + 1 + room, ink, KEEP, 0, n);
+	if (y + 1 < t->y + t->h - 1 && x + text_width(n) <= end)
+		put(y + 1, x, end, ink, KEEP, 0, n);
 	snprintf(n, sizeof n, "%d process%s", t->app->count,
 	         t->app->count == 1 ? "" : "es");
-	if (t->h >= 6 && text_width(n) <= room)
-		put(ty + 3, t->x + 1, t->x + 1 + room, ink, KEEP, 0, n);
+	if (y + 2 < t->y + t->h - 1 && x + text_width(n) <= end)
+		put(y + 2, x, end, ink, KEEP, 0, n);
 }
 
 /*
@@ -2150,7 +2201,8 @@ static void draw_list(int y, int x, int h, int w)
 		int idle = r->cpu < .05, end = x + w, rev = sel ? REV : 0;
 		int fresh = !r->ghost && !grouped && p->first > 0 &&
 		            cur->seq - p->first < GHOSTS && p->first <= cur->seq;
-		uint32_t bg = sel ? T->line : T->bg, color, fg, sub;
+		uint32_t bg = !sel ? T->bg : depth == 4 ? ansi[4] : T->line;
+		uint32_t color, fg, sub;
 		double max = lens_mem ? biggest : 100;
 		char b[24];
 		char state = r->ghost ? 'x' : r->e->state;
@@ -2235,6 +2287,13 @@ static void draw_list(int y, int x, int h, int w)
 			cx = putf(ry, cx, end, T->dim, KEEP, rev, " (%s)", p->comm);
 		if (p->cmd && p->cmd[p->args])
 			putf(ry, cx, end, sub, KEEP, rev | CUT, "%s", p->cmd + p->args);
+	}
+	/* The faintest color would be lost on the selected row. */
+	for (int i = 0; has_selection() && nrows && i < w; i++) {
+		int ry = y + 1 + sel_row - scroll_row;
+		if (ry > y && ry < y + h && is_selected(&rows[sel_row]) &&
+		    back[ry * C + x + i].fg == T->faint)
+			back[ry * C + x + i].fg = T->dim;
 	}
 	if (!nrows)
 		put(y + 1 + page / 2, x + 2, x + w, T->dim, KEEP, 0,
@@ -3278,6 +3337,15 @@ static int detect_depth(void)
 	for (size_t i = 0; i < sizeof full / sizeof *full; i++)
 		if (strstr(term, full[i]))
 			return 24;
+	/*
+	 * tmux often calls itself "screen", which promises little. It takes all
+	 * colors and converts them to what the terminal outside can show. The
+	 * version is told since 3.2; older ones may not know 24-bit colors.
+	 */
+	if (getenv("TMUX")) {
+		const char *program = getenv("TERM_PROGRAM");
+		return program && !strcmp(program, "tmux") ? 24 : 8;
+	}
 	/* Windows Terminal; inside tmux the variable says nothing. */
 	if (getenv("WT_SESSION") && !strncmp(term, "xterm", 5))
 		return 24;

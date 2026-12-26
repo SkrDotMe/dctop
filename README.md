@@ -110,8 +110,14 @@ The mouse works too: click the river, a tile, a row or a column heading. Hold
 
 ## Themes
 
-Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
-screen, `Esc` brings the old one back. It is saved in `~/.config/dctop/config`, and
+Press `t` and go through them with the arrow keys:
+
+- `shared` is the first one, and what dctop uses if you choose nothing: the theme that
+  the dc programs have in common, or `default` if there is none.
+- `Enter` keeps the one on the screen for dctop only, in `~/.config/dctop/config`.
+- `s` makes it the shared theme of all dc programs.
+- `Esc` brings the old one back.
+
 `-t NAME` chooses one for one time.
 
 ![Twelve of the themes](screenshots/themes.jpg)
@@ -133,8 +139,8 @@ screen, `Esc` brings the old one back. It is saved in `~/.config/dctop/config`, 
 
 ## Settings shared by the dc programs
 
-This is optional. If you make the file `~/.config/dc/config`, all dc programs that
-know it take their theme from there, and `t` in one of them changes it for all:
+This is optional. All dc programs that know the file `~/.config/dc/config` take their
+theme from there. `s` in the choice of themes makes it, or you can write it yourself:
 
 ```ini
 theme = nord

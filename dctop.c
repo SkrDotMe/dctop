@@ -40,7 +40,7 @@
 #define DCKIT_IMPLEMENTATION
 #include "dckit.h"
 
-#define VERSION      "1.0.0"
+#define VERSION      "1.1.0"
 #define MAX_SNAPS    900           /* samples that are remembered at most */
 #define MAX_HISTORY  (24u << 20)   /* bytes of samples kept at most */
 #define MIN_SNAPS    30            /* kept even when they need more */
@@ -136,10 +136,10 @@ static int grouped, tree, layout, details, whole; /* whole: % of machine */
 static int show_kernel = 1;
 /* With 16 colors, some terminals can show only eight of them. */
 static int backgrounds = 16, foregrounds = 16;
-static int theme_no = -1, depth = -1, unicode = -1, mouse = -1;
+static int theme_pick = DK_NO_THEME, depth = -1, unicode = -1, mouse = -1;
 static int full_depth;     /* what the terminal can show */
 static int paint = 1;      /* 0 = keep the background of the terminal */
-static int theme_was;      /* before one is being chosen */
+static int pick_was;       /* the theme before one is being chosen */
 static char own_config[PATH_MAX];
 static char filter[64];
 static const char *only_user;
@@ -1283,8 +1283,8 @@ static uint32_t app_color(struct app *a)
 	return depth == 4 ? ansi[vivid[a->slot]] : T->pal[a->slot];
 }
 
-/* Take a theme into use. */
-static void use_theme(int i)
+/* Take a theme into use, or the shared one: DK_SHARED. */
+static void use_theme(int pick)
 {
 	static int keep = -1; /* what the user wants for the background */
 	const struct dk_theme *t;
@@ -1293,9 +1293,8 @@ static void use_theme(int i)
 
 	if (keep < 0)
 		keep = paint;
-	i = i < 0 || i >= dk_theme_count() ? 0 : i;
-	t = dk_theme_get(i);
-	theme_no = i;
+	theme_pick = pick;
+	t = dk_theme_get(dk_choice_theme(pick));
 	look.name = t->name;
 	look.kind = t->kind;
 	own = t->kind == DK_DEFAULT ? "aurora" : t->name;
@@ -2646,11 +2645,16 @@ static void draw_footer(void)
 		return;
 	}
 	if (mode == M_THEME) {
+		char name[80];
 		x = put(y, x, C, T->accent, KEEP, BOLD, "Theme ");
-		x = put(y, x, C, T->bright, KEEP, BOLD, T->name);
-		putf(y, x + 1, C, bar_text(), KEEP, 0,
-		     "%d/%d   ↑↓ next  Enter keep  Esc cancel", theme_no + 1,
-		     dk_theme_count());
+		x = put(y, x, C, T->bright, KEEP, BOLD, dk_choice_name(theme_pick, name, sizeof name));
+		x = putf(y, x + 1, C, bar_text(), KEEP, 0, "%d/%d", theme_pick + 2,
+		         dk_theme_count() + 1) + 2;
+		x = hint(x, "↑↓", "next");
+		x = hint(x, "Enter", theme_pick < 0 ? "keep" : "only here");
+		if (theme_pick >= 0)
+			x = hint(x, "s", "for all");
+		hint(x, "Esc", "cancel");
 		return;
 	}
 	if (*notice) {
@@ -3051,16 +3055,18 @@ static void on_key(int k)
 		return;
 	case M_THEME:
 		if (k == K_DOWN || k == K_RIGHT || k == 'j' || k == 't') {
-			use_theme((theme_no + 1) % dk_theme_count());
+			use_theme(dk_choice_next(theme_pick, 1));
 		} else if (k == K_UP || k == K_LEFT || k == 'k' || k == 'T') {
-			use_theme((theme_no + dk_theme_count() - 1) % dk_theme_count());
-		} else if (k == '\r' || k == '\n') {
-			char how[80];
-			dk_save_theme(own_config, T->name, how, sizeof how);
-			say("Theme %s, %s", T->name, how);
+			use_theme(dk_choice_next(theme_pick, -1));
+		} else if (k == '\r' || k == '\n' || k == 's') {
+			char how[80], name[80];
+			int now = dk_choice_save(own_config, theme_pick, k == 's', how, sizeof how);
+			if (now != DK_NO_THEME)
+				use_theme(now);
+			say("Theme %s, %s", dk_choice_name(theme_pick, name, sizeof name), how);
 			mode = M_NONE;
 		} else if (k == K_ESC || k == 'q') {
-			use_theme(theme_was);
+			use_theme(pick_was);
 			mode = M_NONE;
 		}
 		return;
@@ -3163,7 +3169,8 @@ static void on_key(int k)
 			say("Colors are off");
 			break;
 		}
-		theme_was = theme_no;
+		pick_was = theme_pick;
+		use_theme(theme_pick); /* the shared one may have changed */
 		mode = M_THEME;
 		break;
 	case '+': case '-': {
@@ -3423,7 +3430,7 @@ static void usage(FILE *f)
 "  -g, --group           one row per program\n"
 "  -T, --tree            process tree\n"
 "  -w, --whole           100 % is the whole machine, not one core\n"
-"  -t, --theme NAME      default, midnight, nord, gruvbox, dracula, solarized,\n"
+"  -t, --theme NAME      shared, or default, midnight, nord, gruvbox, dracula, solarized,\n"
 "                        ember, green, amber, contrast, colorblind, mono,\n"
 "                        terminal, aurora, forest, candy, lagoon, neon, fjord,\n"
 "                        harvest, tokyo-night, catppuccin, rose-pine, slate,\n"
@@ -3437,8 +3444,8 @@ static void usage(FILE *f)
 "  -h, --help            show this help\n"
 "  -V, --version         show the version\n\n"
 "Press ? in the program for the keys. NO_COLOR is honored.\n"
-"The theme is kept in ~/.config/dctop/config, or in ~/.config/dc/config that\n"
-"all dc programs share, if you have made that file.\n", f);
+"The theme is the one that the dc programs share, in ~/.config/dc/config. One\n"
+"for dctop only is kept in ~/.config/dctop/config. The key t changes both.\n", f);
 }
 
 static void bad(const char *what, const char *value)
@@ -3530,7 +3537,6 @@ int main(int argc, char **argv)
 	int once = 0, limit = 20, o, sorted = 0;
 	struct dk_config shared;
 	int colors_given = 0;
-	char name[64];
 
 	dk_load(&shared); /* first, because -t may name a theme of the user */
 	dk_own_path(own_config, sizeof own_config, "dctop");
@@ -3556,8 +3562,8 @@ int main(int argc, char **argv)
 		case 'T': tree = 1; break;
 		case 'w': whole = 1; break;
 		case 't':
-			theme_no = dk_theme_find(optarg);
-			if (theme_no < 0)
+			theme_pick = dk_choice_find(optarg);
+			if (theme_pick == DK_NO_THEME)
 				bad("unknown theme", optarg);
 			break;
 		case '1': once = 1; break;
@@ -3584,10 +3590,8 @@ int main(int argc, char **argv)
 		bad("unexpected argument", argv[optind]);
 	if (lens_mem && !sorted)
 		sort_by = S_MEM;
-	if (theme_no < 0 && dk_get(own_config, "theme", name, sizeof name))
-		theme_no = dk_theme_find(name);
-	if (theme_no < 0)
-		theme_no = shared.theme;
+	if (theme_pick == DK_NO_THEME)
+		theme_pick = dk_choice_own(own_config);
 	paint = shared.background != 0;
 	if (mouse < 0)
 		mouse = shared.mouse != 0;
@@ -3606,7 +3610,7 @@ int main(int argc, char **argv)
 	if (depth && !colors_given && shared.color >= 0)
 		depth = shared.color;
 	full_depth = depth;
-	use_theme(theme_no);
+	use_theme(theme_pick);
 	hz = sysconf(_SC_CLK_TCK);
 	if (hz <= 0)
 		hz = 100;

@@ -1,4 +1,4 @@
-.TH DCTOP 1 "December 2026" "dctop 1.0.0"
+.TH DCTOP 1 "December 2026" "dctop 1.1.0"
 .SH NAME
 dctop \- a colorful process viewer that remembers
 .SH SYNOPSIS
@@ -39,6 +39,8 @@ Show the process tree.
 100 % is the whole machine, not one core.
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
+.BR shared ,
+the theme that the dc programs have in common and what is used if nothing is chosen, or
 .BR default ", " midnight ", " nord ", " gruvbox ", " dracula ", " solarized ,
 .BR ember ", " paper ", " snow ", " green ", " amber ", " contrast ,
 .BR colorblind ", " mono ", " terminal ", " aurora ", " forest ", " candy ,
@@ -79,11 +81,16 @@ to send a signal.
 .SH FILES
 .TP
 .I ~/.config/dctop/config
-The theme, written when a theme is chosen with
-.BR t .
+The theme of dctop only, written when one is chosen with
+.B t
+and Enter. Choosing
+.B shared
+removes it.
 .TP
 .I ~/.config/dc/config
-Optional settings shared by the dc programs:
+Optional settings shared by the dc programs. The key
+.B s
+in the choice of themes writes the theme here:
 .BR theme ", " background " (theme or terminal), " color " (none, 16, 256 or true), mouse and " ascii .
 The program's own settings go before them.
 .SH ENVIRONMENT

@@ -118,6 +118,8 @@ Press `t` and go through them with the arrow keys:
 - `s` makes it the shared theme of all dc programs.
 - `Esc` brings the old one back.
 
+A new shared theme that is saved in another dc program is taken at once.
+
 `-t NAME` chooses one for one time.
 
 ![Twelve of the themes](screenshots/themes.jpg)

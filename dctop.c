@@ -40,7 +40,7 @@
 #define DCKIT_IMPLEMENTATION
 #include "dckit.h"
 
-#define VERSION      "1.1.0"
+#define VERSION      "1.2.0"
 #define MAX_SNAPS    900           /* samples that are remembered at most */
 #define MAX_HISTORY  (24u << 20)   /* bytes of samples kept at most */
 #define MIN_SNAPS    30            /* kept even when they need more */
@@ -3343,10 +3343,12 @@ static void run(void)
 		struct pollfd p = { STDIN_FILENO, POLLIN, 0 };
 		int64_t now = clock_ms(CLOCK_MONOTONIC), wake = due;
 		struct timespec ts;
-		int r;
+		int r, shares = theme_pick == DK_SHARED && mode != M_THEME, fresh;
 
 		if (*notice && notice_until < wake)
 			wake = notice_until;
+		if (shares && now + 500 < wake)
+			wake = now + 500;
 		wake = wake > now ? wake - now : 0;
 		ts.tv_sec = wake / 1000;
 		ts.tv_nsec = wake % 1000 * 1000000;
@@ -3355,6 +3357,13 @@ static void run(void)
 			break;
 		if (suspend)
 			do_suspend();
+		/* Another dc program may have saved a theme for all. */
+		fresh = shares && dk_changed();
+		if (fresh)
+			use_theme(theme_pick);
+		now = clock_ms(CLOCK_MONOTONIC);
+		if (!r && !fresh && now < due && (!*notice || now < notice_until))
+			continue;
 		if (r > 0) {
 			int before = interval;
 			if (p.revents & (POLLERR | POLLNVAL))
